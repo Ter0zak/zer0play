@@ -66,7 +66,6 @@ import app.winters.octo.ambient.PageArtworks
 import app.winters.octo.design.LocalPageSheets
 import app.winters.octo.design.OctoColors
 import app.winters.octo.design.OverArt
-import app.winters.octo.design.StatusGlaze
 import app.winters.octo.device.DeviceLibrary
 import app.winters.octo.playback.PlaybackConnection
 import app.winters.octo.player.PlayerOverlay
@@ -397,12 +396,6 @@ fun MainShell(library: DeviceLibrary, playback: PlaybackConnection, feedback: Fe
                             predictivePopTransitionSpec = { gestureMotion(motion) },
                         )
                     }
-                }
-                // The status bar's glass: what scrolls up under the clock is frosted. The full
-                // player, once it covers the pages, has its own top, and Artist pages show a
-                // clean edge-to-edge hero photo without a top blur band.
-                if (!playerCovers && stack.lastOrNull() !is ArtistRoute) {
-                    StatusGlaze(haze, Modifier.align(Alignment.TopCenter))
                 }
                 // Back from a route opened from Now Playing returns straight to Now Playing
                 // without flashing Home underneath.

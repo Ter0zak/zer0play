@@ -400,6 +400,26 @@ internal class OfflineRules(
         }
     }
 
+    // All track IDs of an album, walked a page at a time.
+    suspend fun albumTrackIds(albumId: String): List<String> = buildList {
+        var album = albumId
+        var after: AlbumSong? = null
+        while (true) {
+            val songs = merge.betweenRebuilds(HoldKind.Read) {
+                val now = ids.album(album)
+                if (now != album) {
+                    album = now
+                    after = null
+                }
+                dao.albumSongPage(album, after?.albumOrder ?: Int.MIN_VALUE, after?.id ?: "", page)
+            }
+            if (songs.isEmpty()) break
+            addAll(songs.map { it.id })
+            if (songs.size < page) break
+            after = songs.last()
+        }
+    }
+
     // Downloads a playlist's library songs a page at a time in play order,
     // from the item set it shows as this starts, pinned until the end and
     // read as it stood then, so neither a new list of songs written

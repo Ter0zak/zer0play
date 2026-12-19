@@ -280,6 +280,18 @@ class OfflineDownloads @Inject constructor(
         }
     }
 
+    // Lets go of hand-asked downloads for an album's songs. Songs kept by a rule stay.
+    fun removeAlbum(albumId: String) {
+        scope.launch {
+            val trackIds = rules.albumTrackIds(albumId)
+            for (trackId in trackIds) {
+                val aside = rules.unkeep(trackId) { held -> held.flatMap { setAside(it) } } ?: continue
+                lock.withLock { aside.forEach { it.file?.delete() } }
+            }
+            loops.poke()
+        }
+    }
+
     // A playlist's songs as it shows them now, a page at a time.
     fun downloadPlaylist(playlistId: String) {
         scope.launch {
@@ -373,6 +385,11 @@ class OfflineDownloads @Inject constructor(
 
     fun setPlaylistKept(playlistId: String, kept: Boolean) {
         scope.launch { settings.setPlaylistKept(playlistId, kept) }
+    }
+
+    fun setPlaylistsKept(playlistIds: Collection<String>, kept: Boolean) {
+        if (playlistIds.isEmpty()) return
+        scope.launch { settings.setPlaylistsKept(playlistIds, kept) }
     }
 
     // After each copy of the server's library: a download whose server file

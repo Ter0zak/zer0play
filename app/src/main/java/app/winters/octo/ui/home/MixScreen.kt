@@ -25,10 +25,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -62,16 +59,19 @@ import app.winters.octo.playback.PlaybackConnection
 import app.winters.octo.ui.common.Artwork
 import app.winters.octo.ui.common.BackButton
 import app.winters.octo.ui.common.DetailTopGap
+import app.winters.octo.ui.common.HeaderButton
+import app.winters.octo.ui.common.LocalPressSpot
 import app.winters.octo.ui.common.PageHeader
 import app.winters.octo.ui.common.PlayShuffleButtons
 import app.winters.octo.ui.common.PlaylistArtwork
-import app.winters.octo.ui.common.QuietButton
 import app.winters.octo.ui.common.RootHeaderActions
 import app.winters.octo.ui.common.SongRow
+import app.winters.octo.ui.common.pressSpot
 import app.winters.octo.ui.common.screenPadding
 import app.winters.octo.ui.common.songs
-import app.winters.octo.ui.library.FilterChip
 import app.winters.octo.ui.nav.MixDetailRoute
+import app.winters.octo.ui.playlist.LocalPlaylistSheets
+import app.winters.octo.ui.playlist.PlaylistSheet
 import coil3.compose.AsyncImage
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedFactory
@@ -189,12 +189,12 @@ fun MixDetailScreen(
     val mix by vm.mix.collectAsStateWithLifecycle()
     val tracks by vm.tracks.collectAsStateWithLifecycle()
     val downloaded by vm.downloadedTracks.collectAsStateWithLifecycle()
-    var downloadedOnly by rememberSaveable(id) { mutableStateOf(false) }
-    val shown = if (downloadedOnly) downloaded else tracks
     val canDownload = tracks.any { !it.track.onPhone && it !in downloaded }
+    val allDownloaded = tracks.isNotEmpty() && !canDownload
     val loading by vm.loading.collectAsStateWithLifecycle()
     val playCounts by vm.playCounts.collectAsStateWithLifecycle()
     val photoUrl by vm.photoUrl.collectAsStateWithLifecycle()
+    val sheets = LocalPlaylistSheets.current
 
     Box(Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize(), contentPadding = screenPadding(extraTop = DetailTopGap)) {
@@ -224,23 +224,36 @@ fun MixDetailScreen(
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            if (shown.isNotEmpty()) {
-                                PlayShuffleButtons({ vm.play(shown, shuffle = false) }, { vm.play(shown, shuffle = true) })
+                            if (tracks.isNotEmpty()) {
+                                PlayShuffleButtons({ vm.play(tracks, shuffle = false) }, { vm.play(tracks, shuffle = true) })
                             }
-                            QuietButton(if (loading) "Refreshing…" else "Refresh mix") {
-                                if (!loading) vm.refresh()
-                            }
-                        }
-                        if (tracks.isNotEmpty()) {
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                FilterChip("Downloaded only", downloadedOnly) { downloadedOnly = !downloadedOnly }
-                                if (canDownload) {
-                                    QuietButton("Download mix", onClick = vm::download)
-                                }
-                            }
+                            HeaderButton(
+                                icon = if (allDownloaded) OctoIcons.Downloaded else OctoIcons.Download,
+                                description = if (allDownloaded) "Downloaded" else "Download mix",
+                                onClick = vm::download,
+                                enabled = canDownload,
+                            )
+                            HeaderButton(
+                                icon = OctoIcons.Sync,
+                                description = if (loading) "Refreshing mix" else "Refresh mix",
+                                onClick = vm::refresh,
+                                enabled = !loading,
+                                loading = loading,
+                            )
+                            HeaderButton(
+                                icon = OctoIcons.AddToPlaylist,
+                                description = "Save as playlist",
+                                onClick = {
+                                    sheets.show(
+                                        PlaylistSheet.Create(
+                                            trackIds = tracks.map { it.track.id },
+                                            initialName = "${m.title} · ${m.day}",
+                                        ),
+                                    )
+                                },
+                                enabled = tracks.isNotEmpty(),
+                                modifier = Modifier.pressSpot(LocalPressSpot.current),
+                            )
                         }
                     }
                 }
@@ -251,17 +264,13 @@ fun MixDetailScreen(
                         CircularProgressIndicator(color = OctoColors.Accent, modifier = Modifier.size(28.dp))
                     }
                 }
-            } else if (downloadedOnly && shown.isEmpty()) {
-                item(key = "no-downloads") {
-                    Text("No downloaded songs in this mix", Modifier.padding(20.dp), color = OctoColors.TextMuted)
-                }
             } else {
-                itemsIndexed(shown, key = { _, row -> row.track.id }) { index, row ->
+                itemsIndexed(tracks, key = { _, row -> row.track.id }) { index, row ->
                     SongRow(
                         row.track,
                         subtitle = { it.artist },
                         playCount = playCounts[row.track.id],
-                    ) { vm.play(shown, shuffle = false, startIndex = index) }
+                    ) { vm.play(tracks, shuffle = false, startIndex = index) }
                 }
             }
         }

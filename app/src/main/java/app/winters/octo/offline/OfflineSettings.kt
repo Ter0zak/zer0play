@@ -130,6 +130,14 @@ class OfflineSettings @Inject constructor(@ApplicationContext private val contex
         }
     }
 
+    suspend fun setPlaylistsKept(ids: Collection<String>, kept: Boolean) {
+        if (ids.isEmpty()) return
+        context.offlinePrefs.edit { p ->
+            val now = p[KEPT_PLAYLISTS].orEmpty()
+            p[KEPT_PLAYLISTS] = if (kept) now + ids else now - ids.toSet()
+        }
+    }
+
     // Stops every rule at once, for "Remove all".
     suspend fun clearRules() {
         context.offlinePrefs.edit { p ->

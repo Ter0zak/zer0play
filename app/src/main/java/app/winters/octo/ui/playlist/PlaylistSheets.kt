@@ -59,6 +59,7 @@ import app.winters.octo.design.PopupPages
 import app.winters.octo.livelists.LiveListSongs
 import app.winters.octo.livelists.LiveListStore
 import app.winters.octo.offline.OfflineDownloads
+import app.winters.octo.offline.OfflineSettings
 import app.winters.octo.playback.PlaylistStore
 import app.winters.octo.playlists.PlaylistFiles
 import app.winters.octo.playlists.PlaylistFolderStore
@@ -90,6 +91,7 @@ import app.winters.octo.ui.livelists.nothingToCopy
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -106,7 +108,7 @@ sealed interface PlaylistSheet {
 
     // Name a new playlist, and put the songs in it if there are any; made
     // from inside a folder (`folderId`), it lands there.
-    data class Create(val trackIds: List<String> = emptyList(), val folderId: String? = null) : PlaylistSheet
+    data class Create(val trackIds: List<String> = emptyList(), val folderId: String? = null, val initialName: String = "") : PlaylistSheet
 
     // Rename or delete a playlist, or save one only on the phone to the
     // server when `canSave`. `onServer` is one kept with the server.
@@ -182,6 +184,7 @@ val LocalPlaylistSheets = staticCompositionLocalOf<PlaylistSheets> { error("No p
 class PlaylistSheetsViewModel @Inject constructor(
     private val store: PlaylistStore,
     private val offline: OfflineDownloads,
+    offlineSettings: OfflineSettings,
     private val files: PlaylistFiles,
     private val feedback: Feedback,
     private val recent: RecentPlaylists,
@@ -369,6 +372,12 @@ class PlaylistSheetsViewModel @Inject constructor(
     // Downloads the playlist's songs that are only on a server, once.
     fun download(id: String) = offline.downloadPlaylist(id)
 
+    val keptPlaylists: StateFlow<Set<String>> = offlineSettings.prefs
+        .map { it.keptPlaylists }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptySet())
+
+    fun setPlaylistsKept(ids: Collection<String>, kept: Boolean) = offline.setPlaylistsKept(ids, kept)
+
     fun export(id: String, uri: Uri) {
         viewModelScope.launch {
             files.export(id, uri)?.let { problem ->
@@ -406,10 +415,17 @@ fun PlaylistSheetsHost(sheets: PlaylistSheets, vm: PlaylistSheetsViewModel = hil
             val back: (() -> Unit)? = if (canGoBack) ({ sheets.pages.back() }) else null
             when (sheet) {
                 is PlaylistSheet.Pick -> PlaylistPickerPage(sheet.source, onBack = back, onDone = sheets::close, vm = vm)
-                is PlaylistSheet.Create -> PopupNameForm("New playlist", "Playlist name", "Create", onBack = back, onDone = { name ->
-                    vm.create(name, sheet.trackIds, sheet.folderId)
-                    sheets.close()
-                })
+                is PlaylistSheet.Create -> PopupNameForm(
+                    if (sheet.initialName.isNotEmpty()) "Save as playlist" else "New playlist",
+                    "Playlist name",
+                    if (sheet.initialName.isNotEmpty()) "Save" else "Create",
+                    onBack = back,
+                    initial = sheet.initialName,
+                    onDone = { name ->
+                        vm.create(name, sheet.trackIds, sheet.folderId)
+                        sheets.close()
+                    },
+                )
                 is PlaylistSheet.Options -> GlassMenuPage(header = { GlassMenuHeading(sheet.name) }) {
                     if (sheet.canRename) {
                         GlassMenuAction(OctoIcons.Rename, "Rename", opensPage = true, onClick = { sheets.show(PlaylistSheet.Rename(sheet.id, sheet.name)) })
@@ -527,16 +543,40 @@ fun PlaylistSheetsHost(sheets: PlaylistSheets, vm: PlaylistSheetsViewModel = hil
                 }
                 is PlaylistSheet.MoveToFolder -> MoveToFolderPage(sheet.target, onBack = back, onDone = sheets::close, vm = vm)
                 is PlaylistSheet.AddPlaylists -> AddPlaylistsPage(sheet.folderId, onBack = back, onDone = sheets::close, vm = vm)
-                is PlaylistSheet.FolderOptions -> GlassMenuPage(header = { GlassMenuHeading(sheet.name) }) {
-                    GlassMenuAction(OctoIcons.Rename, PlaylistFolderWords.RENAME, opensPage = true, onClick = {
-                        sheets.show(PlaylistSheet.RenameFolder(sheet.id, sheet.name))
-                    })
-                    GlassMenuAction(OctoIcons.PlaylistFolder, PlaylistFolderWords.MOVE_TO_FOLDER, opensPage = true, onClick = {
-                        sheets.show(PlaylistSheet.MoveToFolder(FolderMoveTarget.Folder(sheet.id, sheet.name)))
-                    })
-                    GlassMenuAction(OctoIcons.Delete, PlaylistFolderWords.DELETE_FOLDER, opensPage = true, destructive = true, onClick = {
-                        sheets.show(PlaylistSheet.DeleteFolder(sheet.id, sheet.name))
-                    })
+                is PlaylistSheet.FolderOptions -> {
+                    val folders by vm.folderView.collectAsStateWithLifecycle()
+                    val allPlaylists by vm.playlists.collectAsStateWithLifecycle()
+                    val keptPlaylists by vm.keptPlaylists.collectAsStateWithLifecycle()
+                    val folderPlaylistIds = remember(folders, allPlaylists, sheet.id) {
+                        val own = allPlaylists.filter { !it.upkeep }
+                        val keys = folders.tree.playlistsIn(sheet.id, own.map { it.placeKey }).toSet()
+                        own.filter { it.placeKey in keys }.map { it.id }
+                    }
+                    val anyUnkept = folderPlaylistIds.any { it !in keptPlaylists }
+                    val anyKept = folderPlaylistIds.any { it in keptPlaylists }
+                    GlassMenuPage(header = { GlassMenuHeading(sheet.name) }) {
+                        if (anyUnkept) {
+                            GlassMenuAction(OctoIcons.Download, "Keep downloaded", onClick = {
+                                vm.setPlaylistsKept(folderPlaylistIds, true)
+                                sheets.close()
+                            })
+                        }
+                        if (anyKept) {
+                            GlassMenuAction(OctoIcons.RemoveFromPlaylist, "Remove downloads", onClick = {
+                                vm.setPlaylistsKept(folderPlaylistIds, false)
+                                sheets.close()
+                            })
+                        }
+                        GlassMenuAction(OctoIcons.Rename, PlaylistFolderWords.RENAME, opensPage = true, onClick = {
+                            sheets.show(PlaylistSheet.RenameFolder(sheet.id, sheet.name))
+                        })
+                        GlassMenuAction(OctoIcons.PlaylistFolder, PlaylistFolderWords.MOVE_TO_FOLDER, opensPage = true, onClick = {
+                            sheets.show(PlaylistSheet.MoveToFolder(FolderMoveTarget.Folder(sheet.id, sheet.name)))
+                        })
+                        GlassMenuAction(OctoIcons.Delete, PlaylistFolderWords.DELETE_FOLDER, opensPage = true, destructive = true, onClick = {
+                            sheets.show(PlaylistSheet.DeleteFolder(sheet.id, sheet.name))
+                        })
+                    }
                 }
             }
         }

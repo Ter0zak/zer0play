@@ -117,6 +117,7 @@ fun CollectionMenuHost(
 private fun AlbumMenu(target: CollectionTarget.Album, state: CollectionMenuState, vm: CollectionMenuViewModel, onOpen: (NavKey) -> Unit) {
     val album by remember(target) { vm.album(target.id) }.collectAsStateWithLifecycle(null)
     val canDownload by remember(target) { vm.canDownload(target.id) }.collectAsStateWithLifecycle(false)
+    val hasDownloads by remember(target) { vm.hasAlbumDownloads(target.id) }.collectAsStateWithLifecycle(false)
     val changes by remember { vm.trackChanges }.collectAsStateWithLifecycle(Unit)
     val favourites by vm.favouriteAlbums.collectAsStateWithLifecycle()
     val pin = PinKey(PinKind.Album, target.id)
@@ -139,6 +140,7 @@ private fun AlbumMenu(target: CollectionTarget.Album, state: CollectionMenuState
         lossy = lossy,
         discoveryRadio = radio && discoveryRadioAvailable,
         canRate = canRate,
+        hasDownloads = hasDownloads,
     )
     CollectionActionsPage(
         shown.title,
@@ -152,6 +154,7 @@ private fun AlbumMenu(target: CollectionTarget.Album, state: CollectionMenuState
     ) { action ->
         when (action) {
             CollectionAction.Download -> vm.downloadAlbum(target.id)
+            CollectionAction.RemoveDownload -> vm.removeAlbumDownloads(target.id)
             CollectionAction.GoToArtist -> onOpen(ArtistRoute(shown.artistId))
             CollectionAction.StartRadio -> vm.startAlbumRadio(target.id)
             CollectionAction.DiscoveryRadio -> vm.startDiscoveryRadio(target)
@@ -194,6 +197,8 @@ private fun PlaylistMenu(target: CollectionTarget.Playlist, state: CollectionMen
     val pin = PinKey(PinKind.Playlist, target.id)
     val foldersOn by vm.foldersOffered.collectAsStateWithLifecycle()
     val publicMap by vm.publicPlaylists.collectAsStateWithLifecycle()
+    val keptPlaylists by vm.keptPlaylists.collectAsStateWithLifecycle()
+    val canKeep by remember(target) { vm.canKeepPlaylist(target.id) }.collectAsStateWithLifecycle(false)
     val canTogglePublic = !shown.family && !shown.octoImport && !shown.upkeep && shown.octoNotice == null
     val isPublic = if (canTogglePublic) shown.serverId?.let { publicMap[it] } else null
     // An imported playlist's copy is never renamed or deleted here; one that
@@ -205,6 +210,8 @@ private fun PlaylistMenu(target: CollectionTarget.Playlist, state: CollectionMen
         deletes = shown.deletes,
         moves = foldersOn && shown.fileable,
         isPublic = isPublic,
+        canKeep = canKeep,
+        kept = target.id in keptPlaylists,
     )
     CollectionActionsPage(
         shown.name,
@@ -220,6 +227,8 @@ private fun PlaylistMenu(target: CollectionTarget.Playlist, state: CollectionMen
         vm,
     ) { action ->
         when (action) {
+            CollectionAction.KeepDownloaded -> vm.setPlaylistKept(target.id, true)
+            CollectionAction.RemoveDownload -> vm.setPlaylistKept(target.id, false)
             CollectionAction.Duplicate -> vm.duplicatePlaylist(target.id)
             CollectionAction.MakePublic -> shown.serverId?.let { vm.setPlaylistPublic(it, public = true) }
             CollectionAction.MakePrivate -> shown.serverId?.let { vm.setPlaylistPublic(it, public = false) }
@@ -272,6 +281,8 @@ private fun CollectionActionsPage(
                 CollectionAction.PlayLast -> OctoIcons.AddToQueue to "Play last"
                 CollectionAction.AddToPlaylist -> OctoIcons.AddToPlaylist to "Add to playlist"
                 CollectionAction.Download -> OctoIcons.Download to "Download"
+                CollectionAction.KeepDownloaded -> OctoIcons.Download to "Keep downloaded"
+                CollectionAction.RemoveDownload -> OctoIcons.RemoveFromPlaylist to "Remove download"
                 CollectionAction.FindFlac -> OctoIcons.Lossless to findHigherQualityLabel(lossy)
                 CollectionAction.StartRadio -> OctoIcons.Radio to "Start radio"
                 CollectionAction.DiscoveryRadio -> OctoIcons.Radio to "Discovery radio"

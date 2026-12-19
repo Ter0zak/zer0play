@@ -24,6 +24,7 @@ import app.winters.octo.favourites.PinStore
 import app.winters.octo.listening.FavouriteKind
 import app.winters.octo.listening.PlayedIn
 import app.winters.octo.offline.OfflineDownloads
+import app.winters.octo.offline.OfflineSettings
 import app.winters.octo.playback.ArtistOrder
 import app.winters.octo.playback.LibraryRadio
 import app.winters.octo.playback.ListSpec
@@ -96,7 +97,7 @@ class CollectionMenuState {
 
 // The choices in a collection's menu, in the order shown.
 enum class CollectionAction {
-    Play, Shuffle, PlayNext, AddToQueue, PlayLast, AddToPlaylist, Download, FindFlac, StartRadio, DiscoveryRadio,
+    Play, Shuffle, PlayNext, AddToQueue, PlayLast, AddToPlaylist, Download, KeepDownloaded, RemoveDownload, FindFlac, StartRadio, DiscoveryRadio,
     AddToFavourites, RemoveFromFavourites, Rate, PinToHome, Unpin, MoveToFront,
     GoToArtist, Rename, Duplicate, MakePublic, MakePrivate, Delete, MoveToFolder,
 }
@@ -133,6 +134,7 @@ fun albumActions(
     lossy: Int = 0,
     discoveryRadio: Boolean = false,
     canRate: Boolean = false,
+    hasDownloads: Boolean = false,
 ): List<CollectionAction> = buildList {
     addAll(Playing)
     if (radio) {
@@ -141,6 +143,7 @@ fun albumActions(
     }
     add(CollectionAction.AddToPlaylist)
     if (canDownload) add(CollectionAction.Download)
+    if (hasDownloads) add(CollectionAction.RemoveDownload)
     if (lossy > 0) add(CollectionAction.FindFlac)
     favourite(favourite)
     if (canRate) add(CollectionAction.Rate)
@@ -177,8 +180,12 @@ fun playlistActions(
     deletes: Boolean = true,
     moves: Boolean = false,
     isPublic: Boolean? = null,
+    canKeep: Boolean = false,
+    kept: Boolean = false,
 ): List<CollectionAction> = buildList {
     if (!empty) addAll(Playing)
+    if (kept) add(CollectionAction.RemoveDownload)
+    else if (canKeep) add(CollectionAction.KeepDownloaded)
     pin(pin)
     if (renames) add(CollectionAction.Rename)
     if (moves) add(CollectionAction.MoveToFolder)
@@ -191,7 +198,7 @@ fun playlistActions(
 // Home, going to its artist, and last, renaming, copying and deleting.
 private val CollectionMenuOrder = listOf(
     listOf(CollectionAction.Play, CollectionAction.Shuffle, CollectionAction.PlayNext, CollectionAction.AddToQueue, CollectionAction.PlayLast, CollectionAction.StartRadio, CollectionAction.DiscoveryRadio),
-    listOf(CollectionAction.AddToPlaylist, CollectionAction.AddToFavourites, CollectionAction.RemoveFromFavourites, CollectionAction.Rate, CollectionAction.Download, CollectionAction.FindFlac),
+    listOf(CollectionAction.AddToPlaylist, CollectionAction.AddToFavourites, CollectionAction.RemoveFromFavourites, CollectionAction.Rate, CollectionAction.Download, CollectionAction.KeepDownloaded, CollectionAction.RemoveDownload, CollectionAction.FindFlac),
     listOf(CollectionAction.PinToHome, CollectionAction.Unpin, CollectionAction.MoveToFront),
     listOf(CollectionAction.GoToArtist),
     listOf(CollectionAction.Rename, CollectionAction.MoveToFolder, CollectionAction.Duplicate, CollectionAction.MakePublic, CollectionAction.MakePrivate, CollectionAction.Delete),
@@ -225,6 +232,7 @@ class CollectionMenuViewModel @Inject constructor(
     private val playback: PlaybackConnection,
     private val libraryRadio: LibraryRadio,
     private val offline: OfflineDownloads,
+    offlineSettings: OfflineSettings,
     private val seeds: RadioSeeds,
     private val feedback: Feedback,
     private val favourites: FavouriteStore,
@@ -313,6 +321,38 @@ class CollectionMenuViewModel @Inject constructor(
 
     // Whether an artist can start a radio: always, since the library alone can make one.
     val radio: StateFlow<Boolean> = MutableStateFlow(true)
+
+    val keptPlaylists: StateFlow<Set<String>> = offlineSettings.prefs
+        .map { it.keptPlaylists }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptySet())
+
+    // Whether a playlist has any server-only library song that could be kept downloaded.
+    fun canKeepPlaylist(playlistId: String): Flow<Boolean> =
+        combine(offline.doneVersion, db.tableChanges(arrayOf("playlist", "playlist_item", "track")).onStart { emit(Unit) }) { _, _ -> }.conflate().map {
+            db.listsDao().count(
+                rawQuery(
+                    "SELECT EXISTS(SELECT 1 FROM playlist p CROSS JOIN playlist_item i ON i.playlistId = p.id AND i.itemSet = p.itemSet " +
+                        "CROSS JOIN track t ON t.id = i.trackId WHERE p.id = ? AND t.onPhone = 0 AND t.id NOT LIKE 'find:%')",
+                    listOf(SqlValue.Text(playlistId)),
+                ),
+            ) == 1
+        }
+
+    fun setPlaylistKept(playlistId: String, kept: Boolean) = offline.setPlaylistKept(playlistId, kept)
+
+    // Whether an album has any server-only song with a download row.
+    fun hasAlbumDownloads(albumId: String): Flow<Boolean> =
+        combine(offline.version, db.tableChanges(arrayOf("track")).onStart { emit(Unit) }) { _, _ -> }.conflate().map {
+            db.listsDao().count(
+                rawQuery(
+                    "SELECT EXISTS(SELECT 1 FROM track t WHERE t.albumId = ? AND t.onPhone = 0 " +
+                        "AND EXISTS (SELECT 1 FROM download d WHERE d.trackId = t.id))",
+                    listOf(SqlValue.Text(albumId)),
+                ),
+            ) == 1
+        }
+
+    fun removeAlbumDownloads(albumId: String) = offline.removeAlbum(albumId)
 
     // Whether an album has a song only on a server with no download yet,
     // by a probe that stops at the first: read again on every write of a
