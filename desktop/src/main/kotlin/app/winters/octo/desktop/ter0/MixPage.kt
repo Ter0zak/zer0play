@@ -69,6 +69,7 @@ import app.winters.octo.desktop.ui.rememberListState
 import app.winters.octo.desktop.ui.rememberShownFields
 import app.winters.octo.desktop.ui.savePlaylistForm
 import app.winters.octo.query.LibraryQuery
+import app.winters.octo.ui.family.offlineCopiesAllowed
 import coil3.compose.AsyncImage
 import java.time.LocalDate
 import kotlinx.coroutines.delay
@@ -303,6 +304,17 @@ fun MixPage(app: AppState, visit: Visit, mix: Mix) {
                     tint = rememberCoverTint(mix.coverArt ?: mix.seeds.firstOrNull()?.coverArt),
                     subtitle = { CutTxt("Based on " + mix.seeds.joinToString(" · ") { it.title }, DesktopType.meta, OctoColors.TextSecondary) },
                     extras = {
+                        val offlineAllowed = app.connection?.family != true || offlineCopiesAllowed(app.family.me)
+                        val downloadable = remember(all) { all.filter { !it.isExternal } }
+                        if (offlineAllowed && downloadable.isNotEmpty()) {
+                            val kept = downloadable.all { app.offline.isKeptByHand(it.id) }
+                            HeaderIcon(
+                                if (kept) OctoIcons.Downloaded else OctoIcons.Download,
+                                if (kept) "Remove downloads" else "Download mix",
+                                { app.offline.keep(downloadable, !kept) },
+                                active = kept,
+                            )
+                        }
                         HeaderIcon(RefreshIcon, "Refresh mix", retry, enabled = !loading)
                         HeaderIcon(OctoIcons.AddToPlaylist, "Save as playlist", {
                             savePlaylistForm(app, "${mix.title} · ${mix.day}") { name ->

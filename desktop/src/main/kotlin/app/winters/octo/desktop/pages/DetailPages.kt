@@ -34,6 +34,7 @@ import app.winters.octo.design.CutTxt
 import app.winters.octo.design.DesktopType
 import app.winters.octo.design.GlassField
 import app.winters.octo.design.OctoColors
+import app.winters.octo.design.OctoIcons
 import app.winters.octo.design.OctoTooltip
 import app.winters.octo.design.Space
 import app.winters.octo.design.Txt
@@ -69,6 +70,7 @@ import app.winters.octo.desktop.ui.rememberShownFields
 import app.winters.octo.desktop.ui.show
 import app.winters.octo.query.LibraryQuery
 import app.winters.octo.subsonic.Album
+import app.winters.octo.ui.family.offlineCopiesAllowed
 
 // A playlist: its songs in the playlist's own order, edited in place. The
 // listener's own playlist is renamed by clicking its name and described by
@@ -190,6 +192,16 @@ fun PlaylistPage(app: AppState, visit: Visit, id: String) {
                         }
                     },
                     extras = {
+                        val offlineAllowed = app.connection?.family != true || offlineCopiesAllowed(app.family.me)
+                        if (offlineAllowed) {
+                            val kept = app.offline.isPlaylistKept(playlist.id)
+                            HeaderIcon(
+                                if (kept) OctoIcons.Downloaded else OctoIcons.Download,
+                                if (kept) "Remove downloads" else "Download playlist",
+                                { app.offline.keepPlaylist(playlist.id, !kept) },
+                                active = kept,
+                            )
+                        }
                         MoreButton(app, "More for this playlist") { close -> PlaylistMenu(app, menuPlaylist, close) }
                     },
                     control = if (all.isEmpty()) null else ({ FilterBar(app, query, filter, all, oneLine = true) }),

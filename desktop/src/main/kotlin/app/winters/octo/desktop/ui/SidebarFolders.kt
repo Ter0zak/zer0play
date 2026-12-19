@@ -1,6 +1,7 @@
 package app.winters.octo.desktop.ui
 
 import app.winters.octo.desktop.ter0.LocalFolders
+import app.winters.octo.desktop.ter0.playlistsIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -57,6 +58,7 @@ import app.winters.octo.desktop.renameFolder
 import app.winters.octo.playlists.PlaylistFolderTree
 import app.winters.octo.playlists.PlaylistFolderWords
 import app.winters.octo.subsonic.Playlist
+import app.winters.octo.ui.family.offlineCopiesAllowed
 
 // Playlist folders in the sidebar: a folder's row, the pop-up a folder opens
 // on the rail, its right-click menu, Move to folder for playlists, and the
@@ -191,6 +193,22 @@ internal fun ColumnScope.FolderMenu(app: AppState, folderId: String, close: () -
     if (page == FolderPage.Main && LocalFolders.serves(app)) {
         val pinned = folderId in LocalFolders.saved.pinnedFolders
         MenuRow(if (pinned) "Unpin" else "Pin to the top", { LocalFolders.togglePin(folderId); close() }, OctoIcons.Pin)
+    }
+    val offlineAllowed = app.connection?.family != true || offlineCopiesAllowed(app.family.me)
+    val folderPlaylists = remember(folderId, app.playlists, tree) {
+        playlistsIn(folderId, app.playlists.filterNot { it.octoUpkeep }, tree)
+    }
+    if (page == FolderPage.Main && offlineAllowed && folderPlaylists.isNotEmpty()) {
+        val allKept = folderPlaylists.all { app.offline.isPlaylistKept(it.id) }
+        MenuRow(
+            if (allKept) "Remove downloads" else "Keep offline",
+            {
+                val keep = !allKept
+                folderPlaylists.forEach { app.offline.keepPlaylist(it.id, keep) }
+                close()
+            },
+            if (allKept) OctoIcons.Downloaded else OctoIcons.Download,
+        )
     }
     when (page) {
         FolderPage.Naming -> {
