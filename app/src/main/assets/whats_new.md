@@ -1,3 +1,8 @@
+## 1.1.7
+
+- **Hi-Res USB audio (Android 14+)**: negotiates supported USB DAC/dongle mixer formats (preferring 96 kHz, with automatic fallback when unplugged) so Hi-Res tracks aren't forced down to 48 kHz on supported USB-C dongles.
+- **Live quality badge**: reports the actual active AudioTrack output sample rate and updates live on USB plug/unplug.
+
 ## 1.1.6
 
 - **New palettes & OLED mode**: replaced the 5 non-0ledpuccin themes with **Cherry**, **Abyss**, **Ember**, **Saffron**, and **Bloom**, and added a persistent **OLED mode** toggle in Settings → Appearance → Theme for pure `#000000` backgrounds on dark themes.
