@@ -1393,7 +1393,7 @@ private fun Progress(now: NowPlaying, model: PlayerViewModel) {
             val openInfo = now.trackId?.let { id ->
                 { menu.open(id, SongMenuContext(fromPlayer = true), SongPage.Info) }
             }
-            now.quality?.let { QualityBadge(it, Modifier, openInfo) }
+            now.quality?.let { QualityBadge(it, now.entryId ?: now.trackId, Modifier, openInfo) }
         }
         Text(
             "-" + ((duration / 1000).toInt() - playedSeconds).coerceAtLeast(0).asClock(),
@@ -1409,13 +1409,13 @@ private fun Progress(now: NowPlaying, model: PlayerViewModel) {
 // "OPUS". A tap shows everything, like "FLAC · 24-bit · 48 kHz", for a few
 // seconds. A hold opens song info.
 @Composable
-private fun QualityBadge(quality: AudioQuality, modifier: Modifier, onOpenInfo: (() -> Unit)?) {
+private fun QualityBadge(quality: AudioQuality, entry: String?, modifier: Modifier, onOpenInfo: (() -> Unit)?) {
     val ink = when {
         quality.hiRes -> Color(0xFFFFD432)
         quality.lossless -> Color(0xFF33FFEE)
         else -> LocalContentColor.current
     }
-    var open by remember(quality) { mutableStateOf(false) }
+    var open by remember(entry) { mutableStateOf(false) }
     LaunchedEffect(open) {
         if (open) {
             delay(4_000)

@@ -3,6 +3,7 @@ package app.winters.octo.sound
 import android.content.Context
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
+import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioRouting
 import android.media.AudioTimestamp
@@ -17,6 +18,7 @@ import androidx.media3.common.Format
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.Clock
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.common.util.Util
 import androidx.media3.exoplayer.audio.AudioOutput
 import androidx.media3.exoplayer.audio.AudioOutputProvider
 import androidx.media3.exoplayer.audio.AudioOutputProvider.FormatConfig
@@ -25,12 +27,19 @@ import androidx.media3.exoplayer.audio.AudioTrackAudioOutputProvider
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.max
+import kotlin.math.roundToInt
 
-// The phone's real output: Media3's AudioTrackAudioOutput, float stereo at
-// the mix rate. Built on the builder thread, used only from the mix thread,
-// which adds and removes no Media3 listener on it.
+// Media3's AudioTrackAudioOutput, stereo PCM at the mix rate. Built on
+// the builder thread, used only from the mix thread, which adds and
+// removes no Media3 listener on it.
 @UnstableApi
-class AudioTrackRealOutput(private val out: AudioTrackAudioOutput) : RealOutput {
+class AudioTrackRealOutput(
+    private val out: AudioTrackAudioOutput,
+    private val encoding: Int = C.ENCODING_PCM_FLOAT,
+    private val onPlaying: (Int?, AudioDeviceInfo?) -> Unit = { _, _ -> },
+) : RealOutput {
+    private val frameBytes = Util.getPcmFrameSize(encoding, 2)
+    private var playing = false
     private var bytes = ByteBuffer.allocateDirect(4_096 * MIX_FRAME_BYTES).order(ByteOrder.nativeOrder())
     private val stamp = AudioTimestamp()
     private var routing: AudioRouting.OnRoutingChangedListener? = null
@@ -42,24 +51,37 @@ class AudioTrackRealOutput(private val out: AudioTrackAudioOutput) : RealOutput 
     override val bufferFrames: Int = out.bufferSizeInFrames.toInt()
 
     override fun write(samples: FloatArray, offset: Int, frames: Int): Int {
-        val need = frames * MIX_FRAME_BYTES
+        val need = frames * frameBytes
         if (bytes.capacity() < need) bytes = ByteBuffer.allocateDirect(need).order(ByteOrder.nativeOrder())
         bytes.clear()
-        bytes.asFloatBuffer().put(samples, offset * 2, frames * 2)
-        bytes.limit(need)
+        putStereoPcm(bytes, encoding, samples, offset, frames)
+        bytes.position(0).limit(need)
         try {
             out.write(bytes, 1, 0)
         } catch (e: AudioOutput.WriteException) {
             if (!e.isRecoverable || e.errorCode == AudioTrack.ERROR_DEAD_OBJECT) throw RealOutputDead(e.errorCode)
         }
-        return bytes.position() / MIX_FRAME_BYTES
+        return bytes.position() / frameBytes
     }
 
-    override fun play() = out.play()
+    override fun play() {
+        out.play()
+        playing = true
+        onPlaying(track.sampleRate, track.routedDevice)
+    }
 
-    override fun pause() = out.pause()
+    override fun pause() {
+        out.pause()
+        stopped()
+    }
+
+    private fun stopped() {
+        if (playing) onPlaying(null, null)
+        playing = false
+    }
 
     override fun release() {
+        stopped()
         routing?.let { track.removeOnRoutingChangedListener(it) }
         routing = null
         out.release()
@@ -94,7 +116,12 @@ class AudioTrackRealOutput(private val out: AudioTrackAudioOutput) : RealOutput 
     override fun routedDevice(): String? = track.routedDevice?.let { "${it.type}:${it.address}:${it.productName}" }
 
     override fun listenForRoutes(handler: Handler, onRouted: () -> Unit) {
-        val l = AudioRouting.OnRoutingChangedListener { onRouted() }
+        val l = AudioRouting.OnRoutingChangedListener {
+            if (routing != null) {
+                onRouted()
+                if (playing) onPlaying(track.sampleRate, track.routedDevice)
+            }
+        }
         routing = l
         track.addOnRoutingChangedListener(l, handler)
     }
@@ -104,6 +131,36 @@ class AudioTrackRealOutput(private val out: AudioTrackAudioOutput) : RealOutput 
     override fun attachAuxEffect(effectId: Int) = out.attachAuxEffect(effectId)
 
     override fun setAuxEffectSendLevel(level: Float) = out.setAuxEffectSendLevel(level)
+}
+
+// Only the final write leaves float stereo. PCM integers are signed,
+// little endian. Saturate the positive endpoint instead of wrapping +1.
+@UnstableApi
+internal fun putStereoPcm(bytes: ByteBuffer, encoding: Int, samples: FloatArray, offset: Int, frames: Int) {
+    if (encoding == C.ENCODING_PCM_FLOAT) {
+        bytes.asFloatBuffer().put(samples, offset * 2, frames * 2)
+        return
+    }
+    val bits = when (encoding) {
+        C.ENCODING_PCM_32BIT -> 32
+        C.ENCODING_PCM_24BIT -> 24
+        C.ENCODING_PCM_16BIT -> 16
+        else -> error("Unsupported PCM encoding $encoding")
+    }
+    val scale = 1L shl (bits - 1)
+    val peak = (scale - 1).toInt()
+    for (i in offset * 2 until (offset + frames) * 2) {
+        val sample = samples[i]
+        val value = if (sample.isFinite()) (sample * scale).roundToInt().coerceIn(-peak - 1, peak) else 0
+        when (encoding) {
+            C.ENCODING_PCM_32BIT -> bytes.putInt(value)
+            C.ENCODING_PCM_24BIT -> {
+                bytes.putShort(value.toShort())
+                bytes.put((value shr 16).toByte())
+            }
+            else -> bytes.putShort(value.toShort())
+        }
+    }
 }
 
 // Builds AudioTrackRealOutputs with its own provider, made on the builder
@@ -117,7 +174,11 @@ class AudioTrackOutputBuilder(
     private val mixRate: Int,
     private val attributes: AudioAttributes,
     private val sessionId: Int,
+    private val usbFormat: AudioFormat? = null,
+    private val onPlaying: (Int?, AudioDeviceInfo?) -> Unit = { _, _ -> },
 ) : RealOutputBuilder {
+    private val encoding = usbFormat?.encoding ?: C.ENCODING_PCM_FLOAT
+    private val frameBytes = Util.getPcmFrameSize(encoding, 2)
     private var provider: AudioTrackAudioOutputProvider? = null
 
     private fun provider(): AudioTrackAudioOutputProvider =
@@ -130,21 +191,37 @@ class AudioTrackOutputBuilder(
         val p = provider()
         val format = Format.Builder()
             .setSampleMimeType(MimeTypes.AUDIO_RAW)
-            .setPcmEncoding(C.ENCODING_PCM_FLOAT)
+            .setPcmEncoding(encoding)
             .setSampleRate(mixRate)
             .setChannelCount(2)
             .build()
         val config = p.getOutputConfig(
-            FormatConfig.Builder(format).setAudioAttributes(attributes).setAudioSessionId(sessionId).setEnableHighResolutionPcmOutput(true).build(),
+            FormatConfig.Builder(format)
+                .setAudioAttributes(attributes)
+                .setAudioSessionId(sessionId)
+                .setEnableHighResolutionPcmOutput(true)
+                .build(),
         )
-        val floor = max(mixRate, minimumFrames()) * MIX_FRAME_BYTES
-        var size = bufferFrames * MIX_FRAME_BYTES
+        check(config.encoding == encoding && config.sampleRate == mixRate && config.channelMask == AudioFormat.CHANNEL_OUT_STEREO)
+        val minimum = minimumFrames()
+        val floor = max(mixRate, minimum) * frameBytes
+        var size = max(bufferFrames, minimum) * frameBytes
         while (true) {
             try {
-                return AudioTrackRealOutput(p.getAudioOutput(config.buildUpon().setBufferSize(size).build()))
+                val output = p.getAudioOutput(config.buildUpon().setBufferSize(size).build())
+                if (usbFormat != null) {
+                    val actual = output.audioTrack.format
+                    if (actual.sampleRate != usbFormat.sampleRate || actual.encoding != usbFormat.encoding ||
+                        actual.channelMask != usbFormat.channelMask
+                    ) {
+                        output.release()
+                        error("AudioTrack format differs from the USB mixer")
+                    }
+                }
+                return AudioTrackRealOutput(output, encoding, onPlaying)
             } catch (e: AudioOutputProvider.InitializationException) {
                 if (size <= floor) throw e
-                size = max(floor, size / 2 / MIX_FRAME_BYTES * MIX_FRAME_BYTES)
+                size = max(floor, size / 2 / frameBytes * frameBytes)
             }
         }
     }
@@ -152,7 +229,7 @@ class AudioTrackOutputBuilder(
     override fun hasPendingReleases(): Boolean = provider?.hasPendingReleases() == true
 
     override fun minimumFrames(): Int =
-        AudioTrack.getMinBufferSize(mixRate, android.media.AudioFormat.CHANNEL_OUT_STEREO, android.media.AudioFormat.ENCODING_PCM_FLOAT) / MIX_FRAME_BYTES
+        AudioTrack.getMinBufferSize(mixRate, AudioFormat.CHANNEL_OUT_STEREO, encoding) / frameBytes
 
     override fun release() {
         provider?.release()
@@ -172,18 +249,28 @@ object DeckMixers {
         listener: MixListener,
         tuning: MixTuning = MixTuning(),
         clock: Clock = Clock.DEFAULT,
+        usbFormat: AudioFormat? = null,
+        onPlaying: (Int?, AudioDeviceInfo?) -> Unit = { _, _ -> },
+        onDevicesChanged: () -> Unit = {},
+        onOutputFailure: (() -> Unit)? = null,
     ): DeckMixer {
         val audio = context.getSystemService(AudioManager::class.java)
-        val rate = audio.getProperty(AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE)?.toIntOrNull() ?: 48_000
+        val rate = usbFormat?.sampleRate ?: audio.getProperty(AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE)
+            ?.toIntOrNull()?.takeIf { it > 0 } ?: 48_000
         val mix = HandlerThread("octo-mix", Process.THREAD_PRIORITY_URGENT_AUDIO).also { it.start() }
         val build = HandlerThread("octo-mix-build", Process.THREAD_PRIORITY_AUDIO).also { it.start() }
         val gate = HandlerThread("octo-mix-gate", Process.THREAD_PRIORITY_AUDIO).also { it.start() }
         val main = Handler(Looper.getMainLooper())
         lateinit var mixer: DeckMixer
         val devices = object : AudioDeviceCallback() {
-            override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>) = mixer.devicesChanged()
+            private fun changed() {
+                mixer.devicesChanged()
+                main.post(onDevicesChanged)
+            }
 
-            override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>) = mixer.devicesChanged()
+            override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>) = changed()
+
+            override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>) = changed()
         }
         mixer = DeckMixer(
             mixRate = rate,
@@ -191,8 +278,11 @@ object DeckMixers {
             loop = HandlerMixLoop(clock, mix.looper),
             builderLoop = HandlerMixLoop(clock, build.looper),
             gateLoop = HandlerMixLoop(clock, gate.looper),
-            builder = AudioTrackOutputBuilder(rate, attributes, sessionId),
-            playbackList = SystemPlaybackList(audio, attributes.audioAttributesV21.audioAttributes),
+            builder = AudioTrackOutputBuilder(rate, attributes, sessionId, usbFormat) { hz, device ->
+                main.post { onPlaying(hz, device) }
+            },
+            onOutputFailure = onOutputFailure,
+            playbackList = SystemPlaybackList(audio, attributes.platformAudioAttributes),
             toMain = { main.post(it) },
             listener = listener,
             tuning = tuning,

@@ -134,7 +134,7 @@ class OctoPlayer(
     scout: Scout? = null,
     profiles: ProfileSource? = null,
     lengths: RealLengths = RealLengths(),
-    private val mixer: DeckMixer? = null,
+    private var mixer: DeckMixer? = null,
     times: FadeTimes = FadeTimes(),
     planner: Planner = ::planTransition,
 ) : ForwardingSimpleBasePlayer(initial), SleepTarget, EditableQueue {
@@ -155,6 +155,25 @@ class OctoPlayer(
 
     // What the mixer's events go to.
     val mixListener: MixListener get() = fader
+
+    // The rings, limiter and blend times all belong to one mix clock.
+    // Reopen only when the physical output needs a different configuration.
+    // Keep the same players, queue, focus, play intent and audio session.
+    internal fun replaceMixer(next: DeckMixer, bind: (Int) -> Unit) = edit {
+        val resume = deck.playbackState == Player.STATE_READY || deck.playbackState == Player.STATE_BUFFERING
+        val position = deck.currentPosition
+        fader.replaceMixer(next)
+        if (resume) deck.stop()
+        mixer = next
+        applyVolume()
+        decks.forEachIndexed { slot, player ->
+            player.createMessage { _, _ -> bind(slot) }.setLooper(player.playbackLooper).send()
+        }
+        if (resume) {
+            if (onStation) deck.seekToDefaultPosition() else deck.seekTo(position)
+            deck.prepare()
+        }
+    }
 
     // The next queue entry id to give out.
     private var nextEntry = 0L
@@ -626,6 +645,7 @@ class OctoPlayer(
     // decks always change together; each deck stays at full.
     private fun applyVolume() {
         val level = controllerVolume * (if (ducked) DUCKED_VOLUME else 1f) * sleepFade
+        val mixer = mixer
         if (mixer != null) {
             mixer.setVolume(level)
             return

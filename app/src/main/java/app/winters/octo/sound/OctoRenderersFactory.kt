@@ -26,11 +26,18 @@ open class OctoRenderersFactory(
     private val settings: () -> SoundSettings,
     private val albums: AlbumRun,
     private val keepActive: () -> Boolean = { false },
-    private val mixer: DeckMixer? = null,
+    private var mixer: DeckMixer? = null,
     private val slot: Int = 0,
 ) : DefaultRenderersFactory(context) {
     @Volatile var sound: DeckSound? = null
         private set
+
+    private var provider: MixOutputProvider? = null
+
+    internal fun replaceMixer(next: DeckMixer) {
+        mixer = next
+        provider?.replaceMixer(next)
+    }
 
     // ALAC plays through Octo's own decoder first, so it plays the same on
     // every phone whether or not the phone has one. Then the phone's
@@ -69,7 +76,7 @@ open class OctoRenderersFactory(
                 .build()
             return OctoAudioSink(sink, shaping, albums)
         }
-        val (sink, shaping) = mixedDeckSink(context, settings, albums, keepActive, mixer, slot)
+        val (sink, shaping) = mixedDeckSink(context, settings, albums, keepActive, mixer, slot) { provider = it }
         sound = shaping
         return sink
     }
@@ -88,6 +95,7 @@ private fun mixedDeckSink(
     keepActive: () -> Boolean,
     mixer: DeckMixer,
     slot: Int,
+    onProvider: (MixOutputProvider) -> Unit,
 ): Pair<AudioSink, OctoDspProcessor> {
     val labels = DeckTimeQueue()
     val shaping = OctoDspProcessor(keepActive, LiveTapFeed(), labels = labels, settings = settings)
@@ -95,7 +103,7 @@ private fun mixedDeckSink(
         .setEnableFloatOutput(false)
         .setEnableAudioOutputPlaybackParameters(false)
         .setAudioProcessorChain(OctoProcessorChain(shaping))
-        .setAudioOutputProvider(mixer.provider(slot, labels))
+        .setAudioOutputProvider(mixer.provider(slot, labels).also(onProvider))
         .build()
     return OctoAudioSink(sink, shaping, albums) to shaping
 }

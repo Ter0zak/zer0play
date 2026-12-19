@@ -99,6 +99,8 @@ class DeckMixer(
     private val pcmTargetFrames: (Int) -> Int = ::mediaPcmTargetFrames,
     // Route measures kept between real outputs, by device key.
     private val routes: MutableMap<String, RouteMeasure> = LinkedHashMap(),
+    // Optional service fallback for a USB format the driver can't play.
+    private val onOutputFailure: (() -> Unit)? = null,
     // Runs on the builder thread once the mixer has released everything:
     // whoever made the mixer's threads ends them here.
     private val onReleased: () -> Unit = {},
@@ -1266,7 +1268,7 @@ class DeckMixer(
         }
         lastHeadMix = r.headMix
         // A rebuilt output that plays on is no longer counted as stuck.
-        if (r.head != before) rebuiltStuck = false
+        if (r.head != before) awaitingHeadAfterRebuild = false
         if (r.out.isStalled()) {
             rebuild(r, "stalled")
             return
@@ -2929,7 +2931,9 @@ class DeckMixer(
             }
             if (noPendingSince >= 0 && now - noPendingSince >= tuning.retryForMs * 1_000_000) {
                 buildsFailed = true
-                failBuilds()
+                // A USB format rejected by the driver needs a new mix clock.
+                // Let the service reopen at the system rate before failing a song.
+                if (onOutputFailure != null) toMain(Runnable(onOutputFailure)) else failBuilds()
                 return
             }
             buildFresh()
@@ -3039,17 +3043,24 @@ class DeckMixer(
         lastPresented = max(lastPresented, consumed)
         resumeOnset = true
         session.cleared(consumed)
+        // A USB track can open successfully but repeatedly die on its
+        // first write. Don't rebuild that format forever.
+        if (onOutputFailure != null && awaitingHeadAfterRebuild) {
+            buildsFailed = true
+            toMain(Runnable(onOutputFailure))
+            return
+        }
         // An output rebuilt for a stuck head that has never moved and is
         // stuck too: the playing decks fail, as 1.12.0's sink would.
-        if (why == "stuck" && rebuiltStuck) {
+        if (why == "stuck" && awaitingHeadAfterRebuild) {
             for (d in decks) d.out?.let { if (it.playing) it.failure = WRITE_FAILED }
             return
         }
-        rebuiltStuck = why == "stuck"
+        awaitingHeadAfterRebuild = why == "stuck" || onOutputFailure != null
         buildFresh()
     }
 
-    private var rebuiltStuck = false
+    private var awaitingHeadAfterRebuild = false
 
     private fun releaseReal(r: Real) {
         if (r.released) return

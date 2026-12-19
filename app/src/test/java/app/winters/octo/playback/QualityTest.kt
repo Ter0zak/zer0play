@@ -21,6 +21,9 @@ class QualityTest {
         val quality = audioQuality("audio/flac", "audio/flac", C.ENCODING_PCM_16BIT, 44_100, Format.NO_VALUE)!!
         assertEquals("Lossless", quality.label)
         assertEquals("FLAC · 16-bit · 44.1 kHz", quality.full)
+        assertEquals("FLAC · 16-bit · 44.1 kHz · plays at 48 kHz", quality.playingAt(48_000).full)
+        assertEquals("FLAC · 16-bit · 44.1 kHz · plays at 96 kHz", quality.playingAt(96_000).full)
+        assertEquals(quality.full, quality.playingAt(96_000).playingAt(null).full)
     }
 
     @Test

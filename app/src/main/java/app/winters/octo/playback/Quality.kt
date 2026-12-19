@@ -95,6 +95,8 @@ private fun bitDepth(encoding: Int): Int? = when (encoding) {
     else -> null
 }
 
-// 44100 reads as "44.1", 48000 as "48".
-private fun kilohertz(hz: Int): String =
-    if (hz % 1000 == 0) "${hz / 1000}" else "%.1f".format(hz / 1000.0)
+// Preserve fractional rates such as 11.025 and 44.1 without rounding.
+private fun kilohertz(hz: Int): String {
+    val fraction = (hz % 1000).toString().padStart(3, '0').trimEnd('0')
+    return if (fraction.isEmpty()) "${hz / 1000}" else "${hz / 1000}.$fraction"
+}

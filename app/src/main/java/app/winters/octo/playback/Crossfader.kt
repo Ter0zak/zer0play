@@ -88,7 +88,7 @@ internal class Crossfader(
     // Real lengths learned by playing, for a song whose listing was wrong.
     private val lengths: RealLengths = RealLengths(),
     // The one mix output both decks play into; with none, songs never blend.
-    private val mixer: DeckMixer? = null,
+    private var mixer: DeckMixer? = null,
     // Both decks, so each is listened to whatever it plays; a deck's place
     // here is its mixer slot.
     decks: List<ExoPlayer> = emptyList(),
@@ -373,6 +373,14 @@ internal class Crossfader(
     fun deferUpkeep(write: () -> Unit) {
         upkeep += write
         idle()
+    }
+
+    // A route change invalidates both decks' frame positions. Complete
+    // any handover and its follow-up on the old clock before replacing it.
+    fun replaceMixer(next: DeckMixer) {
+        finishFade()
+        followUp()
+        mixer = next
     }
 
     fun deferBlend(write: () -> Unit) {

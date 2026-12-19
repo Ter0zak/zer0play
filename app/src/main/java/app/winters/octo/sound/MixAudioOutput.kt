@@ -173,12 +173,19 @@ internal class SlotLine {
 // of the chain; anything else, and offload, it refuses.
 @UnstableApi
 class MixOutputProvider(
-    private val mixer: DeckMixer,
+    private var mixer: DeckMixer,
     val slot: Int,
     private val labels: DeckTimeQueue?,
     private val deckClock: Clock = Clock.DEFAULT,
 ) : AudioOutputProvider {
-    private val line = SlotLine()
+    private var line = SlotLine()
+
+    // Ordered after stop and before prepare on this deck's playback thread.
+    // Old outputs retain their old mixer and frame grid until released.
+    internal fun replaceMixer(next: DeckMixer) {
+        mixer = next
+        line = SlotLine()
+    }
 
     override fun getFormatSupport(formatConfig: FormatConfig): FormatSupport {
         val f = formatConfig.format

@@ -2,7 +2,10 @@ package app.winters.octo.playback
 
 import android.app.PendingIntent
 import android.content.Intent
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.MediaStore
 import android.util.Log
@@ -66,6 +69,7 @@ import app.winters.octo.sound.DeckMixers
 import app.winters.octo.sound.DeckSound
 import app.winters.octo.sound.OctoRenderersFactory
 import app.winters.octo.sound.SoundEngine
+import app.winters.octo.sound.UsbMixer
 import app.winters.octo.ui.common.Feedback
 import app.winters.octo.widget.QuickPicks
 import app.winters.octo.widget.WidgetRemote
@@ -216,6 +220,10 @@ class OctoPlaybackService : MediaLibraryService() {
         @Volatile
         var playingNow: Boolean = false
 
+        // The controller and service share a process. Track callbacks can
+        // change the rate without a MediaSession player event.
+        internal val activeOutputRate = MutableStateFlow<Int?>(null)
+
         // How many playback services are alive in this process.
         val live = AtomicInteger(0)
     }
@@ -252,6 +260,59 @@ class OctoPlaybackService : MediaLibraryService() {
     private lateinit var local: OctoPlayer
     // The one mix output both decks play into, released after them.
     private var mix: DeckMixer? = null
+    private var usb: UsbMixer? = null
+    private var routed: AudioDeviceInfo? = null
+    private var relay = MixRelay()
+    private val factories = ArrayList<OctoRenderersFactory>(2)
+
+    // All callbacks arrive on main. A previous mixer can still have a
+    // release or routing message queued after the new one starts.
+    private fun createMixer(): DeckMixer {
+        val format = if (Build.VERSION.SDK_INT >= 34) usb?.format else null
+        lateinit var owner: DeckMixer
+        owner = DeckMixers.create(
+            this, deckAudioAttributes(), audioSession.id, relay,
+            usbFormat = format,
+            onPlaying = { rate, device ->
+                if (mix === owner) {
+                    routed = device
+                    if (device != null && Build.VERSION.SDK_INT >= 34 && usb?.update(device) == true) {
+                        replaceMixer()
+                    } else if (rate != null || format == null) {
+                        // A pause keeps the last confirmed USB rate until
+                        // the route or preference changes.
+                        activeOutputRate.value = rate
+                    }
+                }
+            },
+            onDevicesChanged = {
+                if (mix === owner && Build.VERSION.SDK_INT >= 34) {
+                    val outputs = getSystemService(AudioManager::class.java).getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+                    if (outputs.none { it.id == routed?.id }) routed = null
+                    if (usb?.update(routed) == true) replaceMixer()
+                }
+            },
+            onOutputFailure = if (format == null) null else ({
+                if (mix === owner && Build.VERSION.SDK_INT >= 34) {
+                    usb?.reject()
+                    replaceMixer()
+                }
+            }),
+        )
+        return owner
+    }
+
+    private fun replaceMixer() {
+        val previous = mix ?: return
+        relay.to = null
+        relay = MixRelay().also { it.to = local.mixListener }
+        activeOutputRate.value = null
+        val next = createMixer()
+        mix = next
+        local.replaceMixer(next) { slot -> factories[slot].replaceMixer(next) }
+        previous.release()
+    }
+
     private lateinit var player: OutputSwitch
     // The queue, kept whole in Room while the player holds a window of it.
     private lateinit var window: QueueWindow
@@ -304,10 +365,18 @@ class OctoPlaybackService : MediaLibraryService() {
         // Both decks play into one mix output, the only audio track: it sums
         // them, shapes the blends on the frame and limits the sum. Made
         // before the decks, its events reach the player through `relay`.
-        val relay = MixRelay()
-        val mixer = DeckMixers.create(this, deckAudioAttributes(), audioSession.id, relay).also { mix = it }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            usb = UsbMixer(
+                getSystemService(AudioManager::class.java),
+                deckAudioAttributes().platformAudioAttributes,
+                mainExecutor,
+                ::replaceMixer,
+            ).also { it.update(null) }
+        }
+        val mixer = createMixer().also { mix = it }
         fun deck(slot: Int): ExoPlayer {
             val renderers = OctoRenderersFactory(this, { sound.playing.value }, albums, crossfadeOn::get, mixer, slot)
+            factories.add(renderers)
             val control = OctoLoadControl().also(loads::add)
             return buildDeck(this, streams.mediaSourceFactory(), renderers, audioSession.id, control)
                 .also { deck -> renderers.sound?.let { sounds[deck] = it } }
@@ -599,6 +668,9 @@ class OctoPlaybackService : MediaLibraryService() {
         player.release()
         mix?.release()
         mix = null
+        relay.to = null
+        if (Build.VERSION.SDK_INT >= 34) usb?.release()
+        activeOutputRate.value = null
         audioSession.close()
         session = null
         scope.cancel()

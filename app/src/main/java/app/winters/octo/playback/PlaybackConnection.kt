@@ -144,6 +144,9 @@ open class PlaybackConnection @Inject constructor(
     val timeEvents: StateFlow<Int> = _timeEvents
 
     init {
+        scope.launch {
+            OctoPlaybackService.activeOutputRate.collect { controller?.let(::publish) }
+        }
         // A song's real length found out while it plays reaches the queue
         // rows already on screen.
         scope.launch {
@@ -689,10 +692,10 @@ open class PlaybackConnection @Inject constructor(
     private fun listedLengthMs(item: MediaItem?): Long =
         item?.let { lengths.lengthMs(it.mediaId, it.mediaMetadata.durationMs ?: 0) } ?: 0
 
-    // The rate the phone's audio output mixes at, which Android resamples
-    // songs to unless it plays them bit for bit.
-    private fun outputRate(): Int? =
-        context.getSystemService(AudioManager::class.java)?.getProperty(AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE)?.toIntOrNull()
+    // The primary output property is only an estimate before a track plays.
+    private fun outputRate(): Int? = OctoPlaybackService.activeOutputRate.value
+        ?: context.getSystemService(AudioManager::class.java)?.getProperty(AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE)
+            ?.toIntOrNull()?.takeIf { it > 0 }
 }
 
 // At most QUEUE_WINDOW of a list of songs, those around `startIndex`, and
