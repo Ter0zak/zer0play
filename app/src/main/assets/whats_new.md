@@ -1,3 +1,10 @@
+## 1.1.6
+
+- **New palettes & OLED mode**: replaced the 5 non-0ledpuccin themes with **Cherry**, **Abyss**, **Ember**, **Saffron**, and **Bloom**, and added a persistent **OLED mode** toggle in Settings → Appearance → Theme for pure `#000000` backgrounds on dark themes.
+- **Unified Mix header**: replaced the text buttons and hid "Downloaded only" on Mix pages in favor of clean circular **Download**, **Refresh**, and **Save as playlist** buttons matching Playlists and Desktop.
+- **Long-press downloads**: hold any Album, Playlist, or Playlist Folder to **Keep downloaded** or **Remove download(s)** directly from the menu.
+- **Cleaner top edge**: removed the frosted top status-bar blur band across all screens.
+
 ## 1.1.5
 
 - **Integrated folder icons**: removed the opaque box behind playlist folder icons for a cleaner, larger accent-tinted folder icon.

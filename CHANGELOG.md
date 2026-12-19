@@ -3,6 +3,15 @@
 The version shows in Settings > About. The middle number goes up for new
 features, the last one for fixes.
 
+## 1.5.6
+
+- **Mix & Playlist header downloads**: added a Download button directly to
+  Mix and Playlist headers to keep songs offline or remove downloads in one
+  click.
+- **Playlist folder offline downloads**: right-clicking a playlist folder now
+  includes **Keep offline** / **Remove downloads** for all playlists inside
+  the folder.
+
 ## 1.5.5
 
 - **New palettes & OLED mode**: replaced the 5 non-OLEDpuccin Desktop themes
