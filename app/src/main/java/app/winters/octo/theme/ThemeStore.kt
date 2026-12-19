@@ -27,15 +27,20 @@ data class AccentSeen(
 class ThemeStore @Inject constructor(@ApplicationContext context: Context) {
     private val prefs: SharedPreferences = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
     private val state = MutableStateFlow(readSettings())
+    private val oledState = MutableStateFlow(readOledMode())
 
     // Held in a field: the preferences keep only a weak reference to it.
-    private val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> state.value = readSettings() }
+    private val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
+        state.value = readSettings()
+        oledState.value = readOledMode()
+    }
 
     init {
         prefs.registerOnSharedPreferenceChangeListener(listener)
     }
 
     val settings: StateFlow<ThemeSettings> = state.asStateFlow()
+    val oledMode: StateFlow<Boolean> = oledState.asStateFlow()
 
     // The four values at once, so nothing ever sees them disagree.
     fun write(next: ThemeSettings) {
@@ -51,6 +56,11 @@ class ThemeStore @Inject constructor(@ApplicationContext context: Context) {
     fun pick(choice: ThemeChoice) = write(pickTheme(settings.value, choice))
 
     fun setMatch(on: Boolean, deviceDark: Boolean) = write(setMatch(settings.value, on, deviceDark))
+
+    fun setOledMode(on: Boolean) {
+        prefs.edit().putBoolean(OLED_MODE, on).apply()
+        oledState.value = on
+    }
 
     val seen: AccentSeen
         get() = AccentSeen(
@@ -74,12 +84,15 @@ class ThemeStore @Inject constructor(@ApplicationContext context: Context) {
         prefs.getBoolean(THEME_MATCH, false),
     )
 
+    private fun readOledMode(): Boolean = prefs.getBoolean(OLED_MODE, false)
+
     private companion object {
         const val FILE = "octo_theme"
         const val THEME = "theme"
         const val THEME_LIGHT = "theme_light"
         const val THEME_DARK = "theme_dark"
         const val THEME_MATCH = "theme_match"
+        const val OLED_MODE = "oled_mode"
         const val ACCENT_SEEN = "accent_seen"
         const val ART_SEEN = "art_seen"
         const val GLASS_SEEN = "glass_seen"

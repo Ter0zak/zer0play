@@ -134,7 +134,7 @@ class Backups @Inject constructor(
         val keyed = songKeysOf(offsets.keys.toList())
         Backup(
             createdAt = now,
-            player = PlayerBackup(playerPrefs, look.theme.name, look.light.name, look.dark.name, look.match),
+            player = PlayerBackup(playerPrefs, look.theme.name, look.light.name, look.dark.name, look.match, oledMode = themes.oledMode.value),
             streaming = streamPrefs,
             sound = SoundBackup(perOutput, profiles),
             presets = presets.saved().map { PresetBackup(it.name, it.gains) },
@@ -225,7 +225,10 @@ class Backups @Inject constructor(
             val (currentPlayer, currentStream) = player.snapshot()
             player.restore(playerPrefs ?: currentPlayer, streamPrefs ?: currentStream)
         }
-        backup.player?.let { themes.write(it.themes()) }
+        backup.player?.let {
+            themes.write(it.themes())
+            it.oledMode?.let(themes::setOledMode)
+        }
         backup.sound?.let { sound.restore(it.perOutput, it.profiles) }
         presets.restore(backup.presets.map { EqPreset(it.name, it.gains) })
         backup.library?.let { library ->

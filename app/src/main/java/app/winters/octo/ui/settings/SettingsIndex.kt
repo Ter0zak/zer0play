@@ -266,6 +266,10 @@ object SettingsIndex {
         "theme", SettingsPage.Appearance, "Theme", "The colors every screen is drawn in",
         listOf("theme", "light mode", "dark mode", "night", "day", "colors", "palette", "appearance"), section = "Theme",
     )
+    val OledMode = add(
+        "theme_oled", SettingsPage.Appearance, "OLED mode", "Use a pure black background and deeper surfaces on dark themes. Album colors stay visible.",
+        listOf("oled", "black", "amoled", "pure black", "dark", "theme"), section = "Theme",
+    )
     val MatchSystem = add(
         "theme_match", SettingsPage.Appearance, "Match the system", "A light theme by day and a dark one by night, as the phone is set",
         listOf("match", "system", "automatic", "day", "night"), section = "Theme",

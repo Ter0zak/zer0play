@@ -24,7 +24,8 @@ import app.winters.octo.theme.AccentChoice
 import app.winters.octo.theme.FixedAccents
 import app.winters.octo.theme.ThemeChoice
 import app.winters.octo.theme.accentHelp
-import app.winters.octo.theme.themedAccent
+import app.winters.octo.theme.androidColors
+import app.winters.octo.theme.androidPalette
 import app.winters.octo.ui.settings.rows.RowFrame
 import app.winters.octo.ui.settings.rows.SwitchRow
 import androidx.compose.ui.graphics.toArgb
@@ -115,16 +116,19 @@ fun AccentPicker(active: ThemeChoice, vm: AccentViewModel = hiltViewModel()) {
                 swatches = AccentChoice.entries.map { choice ->
                     AccentSwatch(
                         choice.label,
-                        choice.takeIf { it != AccentChoice.FromArt }?.let { Color(themedAccent(active, it, null)) },
+                        choice.takeIf { it != AccentChoice.FromArt }?.let {
+                            val themeAccent = active.androidColors?.accent?.takeIf { choice == AccentChoice.Octo }
+                            Color(themeAccent ?: androidPalette(active, choice).accents.accent)
+                        },
                         selected = choice == chosen,
                     )
                 },
                 onPick = { vm.setChoice(AccentChoice.entries[it]) },
-                spectrum = FixedAccents.drop(1).map { Color(themedAccent(active, it, null)) },
+                spectrum = FixedAccents.drop(1).map { Color(androidPalette(active, it).accents.accent) },
                 modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
             )
             Text(
-                "${chosen.label}: ${accentHelp(chosen, active)}",
+                "${chosen.label}: ${accentHelp(chosen, active).replace(active.label, active.androidLabel)}",
                 style = OctoType.caption,
                 color = OctoColors.TextMuted,
                 modifier = Modifier.padding(top = 6.dp),

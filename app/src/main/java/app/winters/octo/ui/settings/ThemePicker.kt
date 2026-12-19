@@ -42,8 +42,9 @@ import app.winters.octo.theme.AccentChoice
 import app.winters.octo.theme.ThemeChoice
 import app.winters.octo.theme.ThemeStore
 import app.winters.octo.theme.activeTheme
+import app.winters.octo.theme.androidColors
+import app.winters.octo.theme.androidPalette
 import app.winters.octo.theme.matchHelp
-import app.winters.octo.theme.resolvePalette
 import app.winters.octo.ui.settings.rows.RowFrame
 import app.winters.octo.ui.settings.rows.SwitchRow
 
@@ -64,6 +65,7 @@ fun ThemePicker(
     onNameLayout: (ThemeChoice, TextLayoutResult) -> Unit = { _, _ -> },
 ) {
     val settings by store.settings.collectAsState()
+    val oledMode by store.oledMode.collectAsState()
     val active = activeTheme(settings, deviceDark)
     Column {
         RowFrame(SettingsIndex.Theme) {
@@ -78,6 +80,7 @@ fun ThemePicker(
                             row.forEach { theme ->
                                 ThemeCard(
                                     theme = theme,
+                                    oled = oledMode,
                                     selected = theme == active,
                                     tag = when {
                                         !settings.match -> null
@@ -96,6 +99,12 @@ fun ThemePicker(
                 }
             }
         }
+        SwitchRow(
+            SettingsIndex.OledMode,
+            checked = oledMode,
+            onChange = store::setOledMode,
+            helper = SettingsIndex.OledMode.summary,
+        )
         SwitchRow(
             SettingsIndex.MatchSystem,
             checked = settings.match,
@@ -123,13 +132,18 @@ private fun CheckMark(color: Color, modifier: Modifier = Modifier) {
 @Composable
 private fun ThemeCard(
     theme: ThemeChoice,
+    oled: Boolean,
     selected: Boolean,
     tag: String?,
     onPick: () -> Unit,
     onNameLayout: (ThemeChoice, TextLayoutResult) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val palette = remember(theme) { resolvePalette(theme, AccentChoice.Octo, null, false) }
+    val palette = remember(theme, oled) { androidPalette(theme, AccentChoice.Octo, oled = oled) }
+    val colors = theme.androidColors
+    val useThemeAccent = colors?.accent == palette.accents.fill
+    val labelFill = if (useThemeAccent) Color(palette.accents.fill) else OctoColors.Accent
+    val labelInk = if (useThemeAccent) Color(palette.accents.onFill) else OctoColors.OnAccent
     val ring = if (selected) OctoColors.Accent else OctoColors.Edge
     Column(
         modifier
@@ -161,7 +175,8 @@ private fun ThemeCard(
                 Modifier.align(Alignment.BottomStart).padding(start = 8.dp, bottom = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                listOf(palette.accents.accent, palette.complement, palette.third).forEach { dot ->
+                val dots = listOf(colors?.accent ?: palette.accents.accent, colors?.primary ?: palette.complement, palette.third)
+                dots.forEach { dot ->
                     Box(Modifier.size(8.dp).clip(CircleShape).background(Color(dot)))
                 }
             }
@@ -169,16 +184,16 @@ private fun ThemeCard(
         Row(
             Modifier
                 .fillMaxWidth()
-                .background(if (selected) OctoColors.Accent else OctoColors.SurfaceRaised)
+                .background(if (selected) labelFill else OctoColors.SurfaceRaised)
                 .padding(horizontal = 8.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            if (selected) CheckMark(OctoColors.OnAccent, Modifier.size(14.dp))
+            if (selected) CheckMark(labelInk, Modifier.size(14.dp))
             Text(
                 theme.androidLabel,
                 style = OctoType.caption.copy(fontWeight = FontWeight.SemiBold),
-                color = if (selected) OctoColors.OnAccent else OctoColors.TextPrimary,
+                color = if (selected) labelInk else OctoColors.TextPrimary,
                 maxLines = 2,
                 onTextLayout = { onNameLayout(theme, it) },
                 modifier = Modifier.weight(1f),

@@ -17,6 +17,7 @@ import app.winters.octo.radio.radioDiscoverySummary
 import app.winters.octo.server.CopyRunState
 import app.winters.octo.server.copyStatus
 import app.winters.octo.theme.ThemeChoice
+import app.winters.octo.theme.androidColors
 
 // The one line under each category on the front page, saying how it is set
 // now. Parts are joined with a middle dot, and the most telling come first.
@@ -61,7 +62,7 @@ fun radioSummary(prefs: PlayerPrefs): String = line(
 )
 
 internal val ThemeChoice.androidLabel: String
-    get() = if (this == ThemeChoice.Octo) "Midnight" else label
+    get() = androidColors?.name ?: label
 
 fun appearanceSummary(theme: ThemeChoice, ambient: AmbientPrefs, liveBackground: Boolean): String = line(
     theme.androidLabel,

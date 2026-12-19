@@ -63,7 +63,6 @@ import app.winters.octo.player.PlayerColors
 import app.winters.octo.player.PlayerSettings
 import app.winters.octo.theme.LocalActiveTheme
 import app.winters.octo.theme.ThemeChoice
-import app.winters.octo.theme.glowForCover
 import app.winters.octo.ui.common.rememberSystemReduceMotion
 import app.winters.octo.ui.common.delayToNextTick
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -214,7 +213,7 @@ fun rememberBarFilm(now: NowPlaying, vm: AmbienceViewModel = hiltViewModel()): S
 // `accent` (the accent drawn now) too.
 fun barFilm(color: Color, strength: AmbientStrength, plain: Color, theme: ThemeChoice = ThemeChoice.Octo, accent: Int? = null): Color {
     val alpha = barTintAlpha(strength)
-    val tint = if (theme.light) glowForCover(theme, color.toArgb(), perMille(alpha), accent) else ambientColor(color.toArgb())
+    val tint = if (theme.light) coverGlow(theme, color.toArgb(), alpha, accent) else ambientColor(color.toArgb())
     return Color(tint).copy(alpha = alpha).compositeOver(plain)
 }
 

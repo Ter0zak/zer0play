@@ -75,7 +75,10 @@ fun ThemeRoot(
     val glass = tinted ?: seen.glass
     val art = firstFrameArt(chosen, seeded, seen.art)
 
-    val palette = remember(active, choice, art, glass) { resolvePalette(active, choice, art, glass) }
+    val oledMode by store.oledMode.collectAsState()
+    val palette = remember(active, choice, art, glass, oledMode) {
+        androidPalette(active, choice, art, glass, oledMode)
+    }
 
     // What the first frame of the next run draws with, once the player's
     // settings are read. With From the album art and no cover yet, the cover

@@ -196,6 +196,7 @@ data class PlayerBackup(
     val themeLight: String? = null,
     val themeDark: String? = null,
     val themeMatch: Boolean? = null,
+    val oledMode: Boolean? = null,
 ) {
     // The theme settings this holds, a name this app does not know read as
     // that field's default.
@@ -225,6 +226,7 @@ object PlayerBackupSerializer : KSerializer<PlayerBackup> {
         value.themeLight?.let { fields["themeLight"] = JsonPrimitive(it) }
         value.themeDark?.let { fields["themeDark"] = JsonPrimitive(it) }
         value.themeMatch?.let { fields["themeMatch"] = JsonPrimitive(it) }
+        value.oledMode?.let { fields["oledMode"] = JsonPrimitive(it) }
         json.encodeJsonElement(JsonObject(fields))
     }
 
@@ -267,6 +269,7 @@ object PlayerBackupSerializer : KSerializer<PlayerBackup> {
             themeLight = text("themeLight"),
             themeDark = text("themeDark"),
             themeMatch = (fields["themeMatch"] as? JsonPrimitive)?.booleanOrNull,
+            oledMode = flag("oledMode"),
         )
     }
 }

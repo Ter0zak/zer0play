@@ -1,7 +1,8 @@
 package app.winters.octo.ambient
 
+import app.winters.octo.theme.AccentChoice
 import app.winters.octo.theme.ThemeChoice
-import app.winters.octo.theme.glowForCover
+import app.winters.octo.theme.androidPalette
 import app.winters.octo.theme.glowMesh
 import kotlinx.serialization.Serializable
 import kotlin.math.abs
@@ -87,18 +88,18 @@ fun perMille(alpha: Float): Int = kotlin.math.floor(alpha * 1000.0 + 0.5).toInt(
 // dark theme held dark and soft first, then on any theme kept so every word
 // on the page, and `accent` when given, still reads over it (glowForCover).
 fun coverGlow(theme: ThemeChoice, argb: Int, alpha: Float, accent: Int? = null): Int =
-    glowForCover(theme, if (theme.light) argb else ambientColor(argb), perMille(alpha), accent)
+    glowMesh(androidPalette(theme, AccentChoice.Octo), listOf(if (theme.light) argb else ambientColor(argb)), perMille(alpha), accent).first()
 
 // A cover's colors as they glow together behind the pages: each as
 // coverGlow makes it, and where two blend the blend reads too (glowMesh).
 fun coverMesh(theme: ThemeChoice, colors: List<Int>, alpha: Float, accent: Int? = null): List<Int> =
-    glowMesh(theme, colors.map { if (theme.light) it else ambientColor(it) }, perMille(alpha), accent)
+    glowMesh(androidPalette(theme, AccentChoice.Octo), colors.map { if (theme.light) it else ambientColor(it) }, perMille(alpha), accent)
 
 // The theme's own colors at rest: its glow colors in the order accent,
 // complement, third and accent again, kept readable at `alpha` as a cover's
 // are, where they blend too. Empty for a theme with none (Octo).
 fun restingGlow(theme: ThemeChoice, glow: List<Int>, alpha: Float, accent: Int? = null): List<Int> =
-    if (glow.size < 3) emptyList() else glowMesh(theme, listOf(glow[0], glow[1], glow[2], glow[0]), perMille(alpha), accent)
+    if (glow.size < 3) emptyList() else glowMesh(androidPalette(theme, AccentChoice.Octo), listOf(glow[0], glow[1], glow[2], glow[0]), perMille(alpha), accent)
 
 // What the glow behind a page draws: its four colors (null for none known
 // yet), how strongly, and whether they are the theme's own at rest.
