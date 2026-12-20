@@ -1,3 +1,8 @@
+## 1.1.8
+
+- **Background offline downloads**: added a `dataSync` foreground service with a silent live progress notification so downloads keep running with the screen off even when music is paused.
+- **End-to-end 24-bit/float DSP**: upgraded the deck audio pipeline (DSP, speed changes, silence skipping, resampling, and mixing) to 32-bit float so 24-bit tracks keep full precision without 16-bit down-conversion.
+
 ## 1.1.7
 
 - **Hi-Res USB audio (Android 14+)**: negotiates supported USB DAC/dongle mixer formats (preferring 96 kHz, with automatic fallback when unplugged) so Hi-Res tracks aren't forced down to 48 kHz on supported USB-C dongles.
