@@ -6,11 +6,13 @@ import app.winters.octo.ui.common.Feedback
 import app.winters.octo.family.family
 import app.winters.octo.family.FamilyHub
 import android.content.Context
+import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.Network
 import android.os.Environment
 import android.util.Log
 import androidx.annotation.OptIn
+import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
 import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
@@ -151,8 +153,8 @@ fun canRestore(removed: List<Pair<DownloadStatus, Boolean>>): Boolean =
 // Server songs kept on the phone as real files, one at a time, in the order
 // asked for. Asked for by hand, or kept in step with rules: Liked songs, and
 // chosen playlists. The queue lives in the database, so it carries on when
-// the app starts again. No foreground service: downloads run while the app
-// is alive, and pick up where they were next time.
+// the app starts again. DownloadService runs as a dataSync foreground service
+// while queued songs download so they keep going in the background.
 @OptIn(UnstableApi::class, FlowPreview::class, ExperimentalCoroutinesApi::class)
 @Singleton
 class OfflineDownloads @Inject constructor(
@@ -172,7 +174,7 @@ class OfflineDownloads @Inject constructor(
     private val feedback: Feedback,
     // The animated art of albums downloaded whole, kept beside their songs.
     private val loops: LoopKeeper,
-) {
+) : DownloadSource {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val lock = Mutex()
     private val wake = Channel<Unit>(Channel.CONFLATED)
@@ -209,6 +211,9 @@ class OfflineDownloads @Inject constructor(
     // Moves on every write of a download but a progress tick: readers of a
     // download's state follow it.
     val version: StateFlow<Long> get() = book.version
+
+    private val _serviceState = MutableStateFlow(DownloadServiceState())
+    override val serviceState: StateFlow<DownloadServiceState> = _serviceState.asStateFlow()
 
     // Hears each requeue of downloads whose files had gone, once written,
     // with how many it moved.
@@ -550,15 +555,38 @@ class OfflineDownloads @Inject constructor(
 
     private suspend fun runQueue() {
         while (true) {
-            val next = if (canDownloadNow()) serverInUse()?.let { dao.nextQueued(it) } else null
-            if (next == null) {
+            val sourceId = if (canDownloadNow()) serverInUse() else null
+            val next = sourceId?.let { dao.nextQueued(it) }
+            if (sourceId == null || next == null) {
+                _serviceState.value = DownloadServiceState()
                 wake.receive()
                 continue
             }
+            val remaining = dao.countPending(sourceId).coerceAtLeast(1)
+            _serviceState.value = DownloadServiceState(
+                active = true,
+                remaining = remaining,
+                currentTitle = next.title.takeIf { it.isNotBlank() },
+                currentArtist = next.artist.takeIf { it.isNotBlank() },
+                progress = next.progress.coerceIn(0f, 1f),
+            )
+            startDownloadService()
             val job = scope.launch { fetch(next) }
             running = key(next) to job
             job.join()
             running = null
+        }
+    }
+
+    private fun startDownloadService() {
+        if (DownloadService.keeping) return
+        try {
+            ContextCompat.startForegroundService(context, Intent(context, DownloadService::class.java))
+        } catch (e: IllegalStateException) {
+            // Includes ForegroundServiceStartNotAllowedException on Android 12+.
+            Log.w("Octo", "download service refused: ${e.javaClass.simpleName}")
+        } catch (e: SecurityException) {
+            Log.w("Octo", "download service refused: ${e.javaClass.simpleName}")
         }
     }
 
@@ -579,6 +607,17 @@ class OfflineDownloads @Inject constructor(
             return
         }
         book.markDownloading(row.sourceId, row.serverId)
+        _serviceState.update { state ->
+            if (!state.active) {
+                state
+            } else {
+                state.copy(
+                    currentTitle = copy.title.ifBlank { row.title }.takeIf { it.isNotBlank() },
+                    currentArtist = copy.artist.ifBlank { row.artist }.takeIf { it.isNotBlank() },
+                    progress = 0f,
+                )
+            }
+        }
         val prefs = settings.prefs.first()
         val request = downloadRequest(copy.mimeType, bitrateOf(copy), prefs.downloadQuality, prefs.downloadFormat)
         val ref = downloadRefFor(streams.refFor(copy), request, bypass)
@@ -588,6 +627,9 @@ class OfflineDownloads @Inject constructor(
         try {
             val got = copyInto(streamUri(ref), part, expectedBytes(copy.durationMs, request.maxKbps), bypassCache = bypass) { progress ->
                 book.setProgress(row.sourceId, row.serverId, progress)
+                _serviceState.update { state ->
+                    if (!state.active) state else state.copy(progress = progress.coerceIn(0f, 1f))
+                }
             }
             if (dao.get(row.sourceId, row.serverId) == null) {
                 if (bypassToken != null) bypassCache.consumeIfMatching(key, bypassToken)

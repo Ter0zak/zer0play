@@ -237,6 +237,10 @@ interface DownloadDao {
     @Query("SELECT * FROM download WHERE state = 'Queued' AND sourceId = :sourceId ORDER BY addedAt, title LIMIT 1")
     suspend fun nextQueued(sourceId: String): DownloadEntity?
 
+    // How many downloads from this server are waiting or running.
+    @Query("SELECT COUNT(*) FROM download WHERE sourceId = :sourceId AND state IN ('Queued', 'Downloading')")
+    suspend fun countPending(sourceId: String): Int
+
     @Query("SELECT * FROM download WHERE sourceId = :sourceId AND serverId = :serverId")
     suspend fun get(sourceId: String, serverId: String): DownloadEntity?
 

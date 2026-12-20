@@ -177,6 +177,12 @@
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 
+        <!-- Keeps offline song downloads running reliably in the background. -->
+        <service
+            android:name=".offline.DownloadService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
         <!-- Hears the copy's notice swiped away. -->
         <receiver
             android:name=".server.CopyNoticeDismissed"
