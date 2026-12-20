@@ -168,9 +168,8 @@ internal class SlotLine {
     var originMs = Double.NaN
 }
 
-// Gives a deck's DefaultAudioSink a MixAudioOutput on the deck's slot. It
-// takes 16-bit PCM in (the chain only runs on 16-bit) and float stereo out
-// of the chain; anything else, and offload, it refuses.
+// Gives a deck's DefaultAudioSink a MixAudioOutput on the deck's slot. The
+// deck accepts linear PCM from decoders and always writes float stereo.
 @UnstableApi
 class MixOutputProvider(
     private var mixer: DeckMixer,

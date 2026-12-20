@@ -7,6 +7,7 @@ import androidx.media3.common.audio.AudioProcessor.AudioFormat
 import androidx.media3.common.audio.BaseAudioProcessor
 import androidx.media3.common.audio.ChannelMixingMatrix
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.common.util.Util
 import app.winters.octo.playback.entryId
 import java.nio.ByteBuffer
 import kotlin.math.ceil
@@ -217,7 +218,7 @@ interface DeckSound {
 }
 
 // Octo's own sound shaping, as a step in the player's audio path. It takes
-// 16-bit sound and gives floats, so boosts have room above full scale until
+// integer or float PCM and gives floats, so boosts have room above full scale until
 // the limiter brings them back. Each deck has its own, all following the
 // same settings. A song's ReplayGain is handed over when the song is set up
 // and taken up only once the song before it has played out, so the level
@@ -325,12 +326,14 @@ class OctoDspProcessor(
     override fun onConfigure(inputAudioFormat: AudioFormat): AudioFormat {
         configuredRate = inputAudioFormat.sampleRate
         val encoding = inputAudioFormat.encoding
-        if (encoding != C.ENCODING_PCM_16BIT && encoding != C.ENCODING_PCM_FLOAT) {
+        // Media3 PCM_24BIT is Android's PCM_24BIT_PACKED (three bytes).
+        if (encoding != C.ENCODING_PCM_16BIT && encoding != C.ENCODING_PCM_24BIT &&
+            encoding != C.ENCODING_PCM_32BIT && encoding != C.ENCODING_PCM_FLOAT
+        ) {
             if (mixPath) throw AudioProcessor.UnhandledAudioFormatException(inputAudioFormat)
             return AudioFormat.NOT_SET
         }
         if (mixPath) {
-            downmix = stereoMatrix(inputAudioFormat.channelCount)
             return AudioFormat(inputAudioFormat.sampleRate, 2, C.ENCODING_PCM_FLOAT)
         }
         if (!settings().shapesSound() && !keepActive()) return AudioFormat.NOT_SET
@@ -368,9 +371,8 @@ class OctoDspProcessor(
         framesOut = 0
         if (mixPath) {
             labels?.clear()
-            // While skipping is off the skipper is out of the pipeline and
-            // never sees this flush, so its old points are dropped here.
-            times?.flushed()
+            // A new format may be configured while the old channels drain.
+            downmix = stereoMatrix(format.channelCount)
             streamStarted = true
             val info = songOfStream(streamMetadata)
             songEndMs = info.first
@@ -396,14 +398,18 @@ class OctoDspProcessor(
         val count = frames * format.channelCount
         if (input.size < count) input = FloatArray(count)
         if (output.size < count) output = FloatArray(count)
-        if (format.encoding == C.ENCODING_PCM_16BIT) {
-            if (shorts.size < count) shorts = ShortArray(count)
-            inputBuffer.asShortBuffer().get(shorts, 0, count)
-            for (i in 0 until count) input[i] = shorts[i] / 32_768f
-        } else {
-            inputBuffer.asFloatBuffer().get(input, 0, count)
+        val start = inputBuffer.position()
+        when (format.encoding) {
+            C.ENCODING_PCM_16BIT -> {
+                if (shorts.size < count) shorts = ShortArray(count)
+                inputBuffer.asShortBuffer().get(shorts, 0, count)
+                for (i in 0 until count) input[i] = shorts[i] / 32_768f
+            }
+            C.ENCODING_PCM_24BIT -> for (i in 0 until count) input[i] = Util.getInt24(inputBuffer, start + i * 3) / 8_388_608f
+            C.ENCODING_PCM_32BIT -> for (i in 0 until count) input[i] = inputBuffer.getInt(start + i * 4) / 2_147_483_648f
+            C.ENCODING_PCM_FLOAT -> inputBuffer.asFloatBuffer().get(input, 0, count)
         }
-        inputBuffer.position(inputBuffer.position() + frames * format.bytesPerFrame)
+        inputBuffer.position(start + frames * format.bytesPerFrame)
         // The tap is only for planning blends.
         if (keepActive()) tap?.push(input, count)
         val out = current.process(input, frames, output)

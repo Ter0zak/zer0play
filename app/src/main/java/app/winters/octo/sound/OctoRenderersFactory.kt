@@ -5,6 +5,7 @@ import android.os.Handler
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.Renderer
+import androidx.media3.exoplayer.audio.AudioOutputProvider
 import androidx.media3.exoplayer.audio.AudioRendererEventListener
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
@@ -12,8 +13,7 @@ import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 
 // Builds a deck's renderers with Octo's shaping in the audio path. Every
 // audio output it builds gets its own shaping step, reading the shared
-// settings. The output always takes 16-bit sound, because the player only
-// runs these steps on 16-bit sound; the shaping turns it into floats itself.
+// settings. High-resolution PCM stays in float through the whole chain.
 // The deck's sound goes into `mixer` on its `slot`: the shaping labels every
 // stretch with its song time for it, and the mixer is where both decks meet
 // and blends are shaped; speed goes through the shaping steps, never the
@@ -63,47 +63,29 @@ open class OctoRenderersFactory(
         enableFloatOutput: Boolean,
         enableAudioOutputPlaybackParams: Boolean,
     ): AudioSink {
-        val mixer = mixer
-        if (mixer == null) {
-            // A deck on its own (a device test of a decoder): its own output,
-            // nothing blended.
-            val shaping = OctoDspProcessor(keepActive, LiveTapFeed(), settings = settings)
-            sound = shaping
-            val sink = DefaultAudioSink.Builder(context)
-                .setEnableFloatOutput(false)
-                .setEnableAudioOutputPlaybackParameters(enableAudioOutputPlaybackParams)
-                .setAudioProcessorChain(OctoProcessorChain(shaping))
-                .build()
-            return OctoAudioSink(sink, shaping, albums)
-        }
-        val (sink, shaping) = mixedDeckSink(context, settings, albums, keepActive, mixer, slot) { provider = it }
+        val labels = mixer?.let { DeckTimeQueue() }
+        val shaping = OctoDspProcessor(keepActive, LiveTapFeed(), labels = labels, settings = settings)
         sound = shaping
-        return sink
+        val output = mixer?.provider(slot, labels)?.also { provider = it }
+        return deckAudioSink(context, shaping, albums, output, enableAudioOutputPlaybackParams)
     }
 }
 
-// A deck's audio output into `mixer` on `slot`: Media3's own sink with
-// Octo's chain, whose last step labels every stretch with its song time
-// and stream for the mixer, and the mixer's provider in place of an audio
-// track. Speed goes through the chain, never the output. Also the shaping
-// step, for what the song sounds like.
+// Both the standalone decoder and the two mixed decks use the same input.
+// Only a standalone AudioTrack can handle speed changes itself.
 @UnstableApi
-private fun mixedDeckSink(
+internal fun deckAudioSink(
     context: Context,
-    settings: () -> SoundSettings,
+    shaping: OctoDspProcessor,
     albums: AlbumRun,
-    keepActive: () -> Boolean,
-    mixer: DeckMixer,
-    slot: Int,
-    onProvider: (MixOutputProvider) -> Unit,
-): Pair<AudioSink, OctoDspProcessor> {
-    val labels = DeckTimeQueue()
-    val shaping = OctoDspProcessor(keepActive, LiveTapFeed(), labels = labels, settings = settings)
-    val sink = DefaultAudioSink.Builder(context)
-        .setEnableFloatOutput(false)
-        .setEnableAudioOutputPlaybackParameters(false)
-        .setAudioProcessorChain(OctoProcessorChain(shaping))
-        .setAudioOutputProvider(mixer.provider(slot, labels).also(onProvider))
-        .build()
-    return OctoAudioSink(sink, shaping, albums) to shaping
+    output: AudioOutputProvider? = null,
+    outputPlaybackParams: Boolean = false,
+): AudioSink {
+    val chain = OctoProcessorChain(shaping, floatWords = true)
+    val builder = DefaultAudioSink.Builder(context)
+        .setEnableFloatOutput(true)
+        .setEnableAudioOutputPlaybackParameters(output == null && outputPlaybackParams)
+        .setAudioProcessorChain(chain)
+    if (output != null) builder.setAudioOutputProvider(output)
+    return OctoAudioSink(FloatPcmSink(builder.build()), shaping, albums)
 }

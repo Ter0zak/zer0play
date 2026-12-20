@@ -32,6 +32,36 @@ class OctoDspProcessorTest {
     private fun gain(db: Float) = SongLoudness(ReplayGainInfo(trackGain = db), followsSameAlbum = false)
 
     @Test
+    fun highResolutionSamplesRetainTheirLowBitsThroughShapingAndDrain() {
+        val values = intArrayOf(1, -1, 127, -128, 4_194_305, -4_194_305, 8_388_607, -8_388_608)
+        for (encoding in listOf(C.ENCODING_PCM_24BIT, C.ENCODING_PCM_32BIT, C.ENCODING_PCM_FLOAT)) {
+            val labels = DeckTimeQueue()
+            val processor = OctoDspProcessor(labels = labels) { SoundSettings() }
+            val format = AudioProcessor.AudioFormat(96_000, 2, encoding)
+            assertEquals(AudioProcessor.AudioFormat(96_000, 2, C.ENCODING_PCM_FLOAT), processor.configure(format))
+            processor.flush(AudioProcessor.StreamMetadata.DEFAULT)
+            val input = ByteBuffer.allocateDirect(4 + values.size * 4).order(ByteOrder.nativeOrder())
+            input.putInt(0) // The decoder may start partway through a buffer.
+            val scale = if (encoding == C.ENCODING_PCM_24BIT) 8_388_608f else 2_147_483_648f
+            for (value in values) {
+                when (encoding) {
+                    C.ENCODING_PCM_24BIT -> input.putShort(value.toShort()).put((value shr 16).toByte())
+                    C.ENCODING_PCM_32BIT -> input.putInt(value)
+                    else -> input.putFloat(value / scale)
+                }
+            }
+            input.flip().position(4)
+            processor.queueInput(input)
+            assertEquals(0, input.remaining())
+            processor.queueEndOfStream()
+            val actual = mutableListOf<Float>()
+            processor.collect(actual)
+            assertEquals("encoding $encoding", values.map { it / scale }, actual)
+            assertEquals(values.size / 2L, labels.frames)
+        }
+    }
+
+    @Test
     fun aSongsGainStartsAtItsFirstSample() {
         val settings = SoundSettings(replayGain = ReplayGainMode.Track, limiter = false, preventClipping = false)
         val processor = OctoDspProcessor { settings }
