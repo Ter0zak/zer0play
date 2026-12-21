@@ -14,22 +14,30 @@ import kotlinx.coroutines.sync.withLock
 // first, then its id; `tuple` is that order as key values.
 class AlbumGroup(val albumId: String, val tuple: List<SqlValue>)
 
+// The same structured credits used by Appears on, with exact line matching.
+private const val CREDITED_TRACK =
+    "(t.artistId = ? OR EXISTS (SELECT 1 FROM source_track st JOIN artist ar ON ar.id = ? " +
+        "WHERE st.mergedId = t.id AND instr(char(10) || lower(st.artists) || char(10), char(10) || lower(ar.name) || char(10)) > 0))"
+
 // An artist's albums in the page's base order, read once per loader: the
 // artist's album ids by a skip over the artist's songs index, each with
 // its album row (artist-album sized).
-private suspend fun artistAlbumGroups(dao: ListsDao, artistId: String): List<AlbumGroup> {
-    val ids = ArrayList<String>()
-    var after = ""
-    while (true) {
-        // No row past the last album, so the walk ends there.
-        val next = dao.ids(
-            rawQuery(
-                "SELECT t.albumId FROM track t WHERE t.artistId = ? AND t.albumId > ? ORDER BY t.albumId LIMIT 1",
-                listOf(SqlValue.Text(artistId), SqlValue.Text(after)),
-            ),
-        ).firstOrNull() ?: break
-        ids += next
-        after = next
+private suspend fun artistAlbumGroups(dao: ListsDao, artistId: String, credits: Boolean = false): List<AlbumGroup> {
+    val artist = SqlValue.Text(artistId)
+    val ids = if (credits) {
+        dao.ids(rawQuery("SELECT DISTINCT t.albumId FROM track t WHERE $CREDITED_TRACK", listOf(artist, artist)))
+    } else {
+        buildList {
+            var after = ""
+            while (true) {
+                val next = dao.ids(rawQuery(
+                    "SELECT t.albumId FROM track t WHERE t.artistId = ? AND t.albumId > ? ORDER BY t.albumId LIMIT 1",
+                    listOf(artist, SqlValue.Text(after)),
+                )).firstOrNull() ?: break
+                add(next)
+                after = next
+            }
+        }
     }
     val albums = ids.chunked(900).flatMap { chunk ->
         dao.albums(rawQuery("SELECT * FROM album WHERE id IN ${marks(chunk.size)}", chunk.map { SqlValue.Text(it) }))
@@ -67,13 +75,14 @@ private fun groupParts(
     filter: String?,
     keyOf: (AlbumGroup, KeyedTrack) -> RowKey = { group, row -> baseKey(segment, group, row.track) },
     prefix: List<SqlValue> = emptyList(),
+    credits: Boolean = false,
 ): List<Part<KeyedTrack>> = groups.map { group ->
     val fixedValues = prefix + group.tuple
     IndexPart(
         segment,
         "track t",
-        listOfNotNull("t.artistId = ?", "t.albumId = ?", filter),
-        listOf(SqlValue.Text(artistId), SqlValue.Text(group.albumId)),
+        listOfNotNull(if (credits) CREDITED_TRACK else "t.artistId = ?", "t.albumId = ?", filter),
+        List(if (credits) 2 else 1) { SqlValue.Text(artistId) } + SqlValue.Text(group.albumId),
         emptyList(),
         listOf("t.albumOrder", "t.id"),
         false,
@@ -103,7 +112,8 @@ class ArtistLoaderSource(private val dao: ListsDao) {
     private fun pageLoader(artistId: String): ListLoader<TrackEntity> {
         val lock = Mutex()
         var cached: List<AlbumGroup>? = null
-        suspend fun groups() = cached ?: lock.withLock { cached ?: artistAlbumGroups(dao, artistId).also { cached = it } }
+        suspend fun groups() = cached ?: lock.withLock { cached ?: artistAlbumGroups(dao, artistId, credits = true).also { cached = it } }
+        val artistArgs = List(2) { SqlValue.Text(artistId) }
         val unplayed = "NOT EXISTS (SELECT 1 FROM play_total p WHERE p.trackId = t.id AND p.plays > 0)"
         val playedKey: (KeyedTrack) -> RowKey = { row ->
             val t = row.track
@@ -123,8 +133,8 @@ class ArtistLoaderSource(private val dao: ListsDao) {
         val played = TieGroupPart(
             0,
             "play_total p CROSS JOIN track t ON t.id = p.trackId LEFT JOIN album a ON a.id = t.albumId",
-            listOf("p.artistId = ?", "p.plays > 0"),
-            listOf(SqlValue.Text(artistId)),
+            listOf(CREDITED_TRACK, "p.plays > 0"),
+            artistArgs,
             listOf("p.plays", "p.lastPlayedAt"),
             listOf("p.trackId"),
             "p.trackId",
@@ -137,12 +147,12 @@ class ArtistLoaderSource(private val dao: ListsDao) {
                 val cursor = if (from == null) "" else " AND ($baseOrder) ${if (forward) ">" else "<"} (?, ?, ?, ?, ?, ?)"
                 val values = if (from == null) emptyList() else from.values.drop(2) + SqlValue.Text(from.id)
                 "SELECT ${trackSelect(0, k0 = "?", k1 = "?", k2 = "COALESCE(a.year, 0)", t0 = "a.sortKey")} FROM track t LEFT JOIN album a ON a.id = t.albumId " +
-                    "WHERE t.artistId = ? AND $inGroup$cursor ORDER BY ${orderBy(baseColumns, !forward)} LIMIT $limit" to
-                    (group + SqlValue.Text(artistId) + group + values)
+                    "WHERE $CREDITED_TRACK AND $inGroup$cursor ORDER BY ${orderBy(baseColumns, !forward)} LIMIT $limit" to
+                    (group + artistArgs + group + values)
             },
             groupCount = { group, before ->
-                "SELECT COUNT(*) FROM track t LEFT JOIN album a ON a.id = t.albumId WHERE t.artistId = ? AND $inGroup AND ($baseOrder) < (?, ?, ?, ?, ?, ?)" to
-                    (listOf(SqlValue.Text(artistId)) + group + before.values.drop(2) + SqlValue.Text(before.id))
+                "SELECT COUNT(*) FROM track t LEFT JOIN album a ON a.id = t.albumId WHERE $CREDITED_TRACK AND $inGroup AND ($baseOrder) < (?, ?, ?, ?, ?, ?)" to
+                    (artistArgs + group + before.values.drop(2) + SqlValue.Text(before.id))
             },
             blockOrder = { forward -> if (forward) "p.plays DESC, p.lastPlayedAt DESC, p.trackId" else "p.plays, p.lastPlayedAt, p.trackId DESC" },
         )
@@ -160,7 +170,7 @@ class ArtistLoaderSource(private val dao: ListsDao) {
         // columns as its part keys it.
         val small = "SELECT t.*, IFNULL(p.plays, 0) AS k0, IFNULL(p.lastPlayedAt, 0) AS k1, COALESCE(a.year, 0) AS k2, a.sortKey AS t0, NULL AS t1, " +
             "CASE WHEN p.plays > 0 THEN 0 ELSE 1 END AS seg FROM track t LEFT JOIN album a ON a.id = t.albumId LEFT JOIN play_total p ON p.trackId = t.id " +
-            "WHERE t.artistId = ? LIMIT ${QUEUE_WINDOW + 1}"
+            "WHERE $CREDITED_TRACK LIMIT ${QUEUE_WINDOW + 1}"
         val unplayedKey: (KeyedTrack) -> RowKey = { row ->
             val t = row.track
             RowKey(
@@ -173,15 +183,15 @@ class ArtistLoaderSource(private val dao: ListsDao) {
             )
         }
         return PartsLoader(
-            { listOf<Part<KeyedTrack>>(played) + groupParts(dao, 1, artistId, groups(), unplayed) },
-            arrayOf("track", "album", PLAY_TOTAL),
+            { listOf<Part<KeyedTrack>>(played) + groupParts(dao, 1, artistId, groups(), unplayed, credits = true) },
+            arrayOf("track", "album", "artist", "source_track", PLAY_TOTAL),
             order,
             songsOnce = true,
             rowOf = { it.track },
             idOf = { it.id },
             smallRows = { sql, args -> dao.tracks(rawQuery(sql, args)) },
             smallKey = { row -> if (row.seg == 0L) playedKey(row) else unplayedKey(row) },
-            smallArms = listOf(small to listOf(SqlValue.Text(artistId))),
+            smallArms = listOf(small to artistArgs),
         )
     }
 
