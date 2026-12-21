@@ -300,6 +300,25 @@ class OneThreeTest {
     }
 
     @Test
+    fun listenBrainzMatchesReleaseGroupsPromotionalTitlesAndRemasteredCollaborations() {
+        val single = Album("synk", "SYNK : PARALLEL LINE", "aespa", musicBrainzId = "local-release")
+        val group = Album("group", "Local title", "Other", musicBrainzId = "local-pressing", musicBrainzReleaseGroupId = "group-mbid")
+        val pressure = Song("pressure", "Under Pressure - Remastered 2011",
+            artist = "Queen • David Bowie", musicBrainzId = "remastered-recording")
+        val other = pressure.copy(id = "live", title = "Under Pressure (Live)", musicBrainzId = "live-recording")
+        val library = LibraryIndex(listOf(pressure, other), listOf(single, group), emptyList()).chartLibrary
+        val digital = ChartEntry("SYNK : PARALLEL LINE - Special Digital Single", "aespa", 822, mbid = "alternate-release")
+        assertEquals("synk", library.listenBrainzAlbum(digital)?.id)
+        assertEquals("group", library.listenBrainzAlbum(
+            ChartEntry("Different edition title", "Other", 13, mbid = "another-pressing", releaseGroupId = "group-mbid")
+        )?.id)
+        assertEquals("pressure", library.listenBrainzSong(
+            ChartEntry("Under Pressure", "Queen", 284, mbid = "original-recording")
+        )?.id)
+        assertNull(library.listenBrainzSong(ChartEntry("Under Pressure (Demo)", "Queen", 4)))
+    }
+
+    @Test
     fun listenBrainzPrefersTheNamedAlbumAndMatchesAnUnambiguousRecordingAlias() {
         val stayc = Artist("stayc", "STAYC")
         val girls = Artist("girls", "Girls’ Generation", musicBrainzId = "girls-mbid")

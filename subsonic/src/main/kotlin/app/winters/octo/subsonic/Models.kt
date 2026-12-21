@@ -86,6 +86,7 @@ data class Album(
     // The record labels it came out on, on OpenSubsonic servers.
     val recordLabels: List<RecordLabel> = emptyList(),
     val userRating: Int? = null,
+    val musicBrainzReleaseGroupId: String? = null,
 )
 
 // A record label, as an OpenSubsonic server names one.

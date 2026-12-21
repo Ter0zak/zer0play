@@ -58,7 +58,7 @@ private fun chartRow(row: JsonObject, kind: String): ChartEntry? {
     val name = row.word(if (kind == "recording") "track_name" else "${kind}_name") ?: return null
     val id = row.word("${kind}_mbid").identifier()
     return ChartEntry(name, if (kind == "artist") "" else row.word("artist_name").orEmpty(),
-        row.word("listen_count")?.toLongOrNull() ?: 0, musicLink(kind, id), id, row.ids(), row.word("release_mbid"))
+        row.word("listen_count")?.toLongOrNull() ?: 0, musicLink(kind, id), id, row.ids(), row.word("release_mbid"), row.word("release_group_mbid").identifier())
 }
 
 // Only public GETs. A rolling ListenBrainz "month" is not our calendar
@@ -237,6 +237,7 @@ internal class AllTimeHistory(var expected: Long, val totals: ListenTotals) {
 internal class ListenCredit(
     val title: String, val artist: String, val album: String?,
     val recording: String?, val release: String?, val ids: List<String>, val credits: Map<String?, String?>,
+    val releaseGroup: String? = null,
 )
 
 private fun creditOf(metadata: JsonObject): ListenCredit {
@@ -248,7 +249,8 @@ private fun creditOf(metadata: JsonObject): ListenCredit {
     val credits = mapping.list("artists").associate { it.word("artist_mbid").identifier() to it.word("artist_credit_name") }
     val ids = mapping.ids().ifEmpty { credits.keys.filterNotNull() }.ifEmpty { submitted.ids() }.distinct()
     return ListenCredit(metadata.word("track_name") ?: "Unknown recording", artist, metadata.word("release_name"),
-        recording, release, ids, credits)
+        recording, release, ids, credits,
+        (submitted.word("release_group_mbid") ?: mapping.word("release_group_mbid")).identifier())
 }
 
 // Aggregate all listens, including recordings with no local match. Never
@@ -262,10 +264,11 @@ internal class ListenTotals(private val index: LibraryIndex, private val range: 
     var count = 0L
         private set
 
-    private fun MutableMap<String, ChartEntry>.increment(kind: String, name: String, id: String?, artist: String = "", ids: List<String> = emptyList(), release: String? = null) {
+    private fun MutableMap<String, ChartEntry>.increment(kind: String, name: String, id: String?, artist: String = "", ids: List<String> = emptyList(), release: String? = null, group: String? = null) {
         val key = id ?: "name:${chartKey(name)}|${chartKey(artist)}|${ids.sorted()}"
         val before = this[key]
-        this[key] = before?.copy(plays = before.plays + 1) ?: ChartEntry(name, artist, 1, musicLink(kind, id), id, ids, release)
+        this[key] = before?.copy(plays = before.plays + 1, releaseGroupId = before.releaseGroupId ?: group)
+            ?: ChartEntry(name, artist, 1, musicLink(kind, id), id, ids, release, group)
     }
 
     fun add(day: LocalDate, listen: ListenCredit) = with(listen) {
@@ -277,14 +280,14 @@ internal class ListenTotals(private val index: LibraryIndex, private val range: 
             val name = if (ids.size == 1) names[id] ?: artist else credits[id] ?: names[id] ?: artist
             artists.increment("artist", name, id)
         }
-        album?.let { albums.increment("release", it, release, artist, ids) }
+        album?.let { albums.increment("release", it, release, artist, ids, group = releaseGroup) }
         recordings.increment("recording", title, recording, artist, ids, release)
     }
 
     fun merge(newer: ListenTotals) {
         check(range == null && newer.range == null)
         fun MutableMap<String, ChartEntry>.include(rows: Map<String, ChartEntry>) {
-            for ((key, row) in rows) this[key] = row.copy(plays = row.plays + (this[key]?.plays ?: 0L))
+            for ((key, row) in rows) this[key] = row.copy(plays = row.plays + (this[key]?.plays ?: 0L), releaseGroupId = row.releaseGroupId ?: this[key]?.releaseGroupId)
         }
         artists.include(newer.artists)
         albums.include(newer.albums)

@@ -20,6 +20,7 @@ import okhttp3.Response
 data class ChartEntry(
     val name: String, val artist: String, val plays: Long, val url: String? = null,
     val mbid: String? = null, val artistIds: List<String> = emptyList(), val releaseId: String? = null,
+    val releaseGroupId: String? = null,
 )
 
 internal fun String?.identifier() = this?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
@@ -34,7 +35,25 @@ internal fun chartArtistNames(index: LibraryIndex): Map<String, String> {
 
 internal fun chartKey(text: String) = searchKey(SongIdentity.fold(text))
 
-private val albumSuffix = Regex(""" - (?:the )?\d+(?:st|nd|rd|th) (?:mini |full )?album$""")
+private val albumSuffix = Regex(
+    """(?:\s+-\s+(?:(?:the )?\d+(?:st|nd|rd|th) (?:mini |full |studio )?album|(?:special )?digital single|deluxe(?: edition)?)|\s*[\[(]deluxe(?:\s+[^)\]]+)?[)\]])$""",
+)
+private val remasterSuffix = Regex(
+    """(?:\s+-\s+|\s*[\[(])(?:(?:\d{4}\s+)?remaster(?:ed)?(?:\s+(?:in\s+)?\d{4})?)(?:\s*[)\]])?$""",
+    RegexOption.IGNORE_CASE,
+)
+
+private fun albumTitleKey(title: String): String {
+    var key = chartKey(title)
+    var next = key.replace(albumSuffix, "").trimEnd()
+    while (next.isNotBlank() && next != key) {
+        key = next
+        next = key.replace(albumSuffix, "").trimEnd()
+    }
+    return key
+}
+
+private fun withoutRemaster(title: String): String = SongIdentity.fold(title).replace(remasterSuffix, "").trimEnd()
 private val languageVersion = Regex(
     """[ (\[](japanese|korean|english|chinese|mandarin|thai|spanish|french)\s+(?:version|ver\.?)\s*[)\]]?$""",
     RegexOption.IGNORE_CASE,
@@ -58,6 +77,9 @@ internal class ChartLibrary(index: LibraryIndex) {
     private val artistsById = index.artists.groupBy { it.musicBrainzId.identifier() }
     private val artistsByName = index.artists.groupBy { chartKey(it.name) }
     private val albumsById = index.albums.groupBy { it.musicBrainzId.identifier() }
+    private val albumsByGroup = index.albums.filter { it.musicBrainzReleaseGroupId.identifier() != null }
+        .groupBy { it.musicBrainzReleaseGroupId.identifier() }
+    private val albumsByTitleKey by lazy { index.albums.groupBy { albumTitleKey(it.name) } }
     private val albumsByName = index.albums.groupBy { chartKey(it.name) }
     private val releases = index.albums.associate { it.id to it.musicBrainzId.identifier() }
     private val songsById = index.songs.groupBy { it.musicBrainzId.identifier() }
@@ -70,7 +92,8 @@ internal class ChartLibrary(index: LibraryIndex) {
         byName
     }
 
-    private fun recordingNames(title: String): Set<String> {
+    private fun recordingNames(raw: String): Set<String> {
+        val title = withoutRemaster(raw)
         val exact = SongIdentity.key(title)
         if (title.none { it == '(' || it == '[' || it == '（' || it == '［' }) return setOf(exact)
         val parsed = SongIdentity.parseTitle(title)
@@ -114,6 +137,15 @@ internal class ChartLibrary(index: LibraryIndex) {
             ?: candidates.takeIf { rows -> rows.mapNotNull { it.musicBrainzId.identifier() }.distinct().size <= 1 }?.firstOrNull()
     }
 
+    private fun listenBrainzCreditAgrees(e: ChartEntry, credit: String?, ids: List<String>, names: List<String>): Boolean {
+        if (agrees(e, credit, ids, names, lastFm = true)) return true
+        val known = ids.mapNotNull { artists[it]?.musicBrainzId.identifier() }.toSet()
+        if (known.isNotEmpty() && e.artistIds.isNotEmpty()) return false
+        val name = chartKey(e.artist)
+        return name.isNotBlank() && namedArtists(name, true).size <= 1 &&
+            SongIdentity.artistsAgree(e.artist, credit, names)
+    }
+
     fun listenBrainzSong(e: ChartEntry): Song? {
         val release = e.releaseId.identifier()
         val versions = recordingVersions(e.name)
@@ -123,28 +155,48 @@ internal class ChartLibrary(index: LibraryIndex) {
         recordings.firstOrNull { release != null && releases[it.albumId] == release }?.let { return it }
         recordings.firstOrNull()?.let { return it }
 
-        val titleKey = SongIdentity.key(e.name)
+        val titleKey = SongIdentity.key(withoutRemaster(e.name))
         val namesakes = recordingNames(e.name)
         val candidates = namesakes.flatMap { songsByTitleAlias[it].orEmpty() }.distinctBy { it.id }
             .filter { song ->
                 val ids = listOfNotNull(song.artistId) + song.artists.map { it.id }
                 val names = song.artists.map { it.name } + listOfNotNull(song.displayArtist)
-                (SongIdentity.key(song.title) in namesakes || titleKey in recordingNames(song.title)) &&
-                    agrees(e, song.artist, ids, names, lastFm = true) &&
+                (SongIdentity.key(withoutRemaster(song.title)) in namesakes || titleKey in recordingNames(song.title)) &&
+                    listenBrainzCreditAgrees(e, song.artist, ids, names) &&
                     recordingVersions(song.title) == versions
             }
         val onRelease = candidates.filter { release != null && releases[it.albumId] == release }
         return onRelease.singleOrNull() ?: candidates.singleOrNull()
     }
 
-    fun listenBrainzAlbum(e: ChartEntry): Album? {
-        val title = chartKey(e.name).replace(albumSuffix, "")
+    fun observedReleaseGroups(entries: List<ChartEntry>): Map<String, List<Album>> =
+        entries.mapNotNull { entry ->
+            val group = entry.releaseGroupId.identifier() ?: return@mapNotNull null
+            val release = entry.mbid.identifier()?.let(albumsById::get).orEmpty()
+                .singleOrNull { albumTitleKey(it.name) == albumTitleKey(entry.name) } ?: return@mapNotNull null
+            if (release.musicBrainzReleaseGroupId.identifier()?.let { it != group } == true) return@mapNotNull null
+            group to release
+        }.groupBy({ it.first }, { it.second })
+
+    fun listenBrainzAlbum(e: ChartEntry, observedGroups: Map<String, List<Album>> = emptyMap()): Album? {
+        val title = albumTitleKey(e.name)
         val releases = e.mbid.identifier()?.let(albumsById::get).orEmpty()
-        val release = releases.firstOrNull { chartKey(it.name).replace(albumSuffix, "") == title }
-        return release ?: album(e.copy(mbid = null), lastFm = true)
-            ?: title.takeIf { it.isNotBlank() && it != chartKey(e.name) }?.let {
-                album(e.copy(name = it, mbid = null), lastFm = true)
-            } ?: releases.singleOrNull()?.takeIf { e.artist.isBlank() }
+        releases.firstOrNull { albumTitleKey(it.name) == title }?.let { return it }
+        val groupId = e.releaseGroupId.identifier()
+        if (groupId != null) {
+            val group = (albumsByGroup[groupId].orEmpty() + observedGroups[groupId].orEmpty()).distinctBy { it.id }
+            group.singleOrNull()?.let { return it }
+            group.singleOrNull { chartKey(it.name) == chartKey(e.name) }?.let { return it }
+        }
+        val candidates = albumsByTitleKey[title].orEmpty().filter { album ->
+            val localGroup = album.musicBrainzReleaseGroupId.identifier()
+            (groupId == null || localGroup == null || localGroup == groupId) &&
+                listenBrainzCreditAgrees(e, album.artist, listOfNotNull(album.artistId) + album.artists.map { it.id },
+                    album.artists.map { it.name } + listOfNotNull(album.displayArtist))
+        }
+        return candidates.singleOrNull { chartKey(it.name) == chartKey(e.name) }
+            ?: candidates.singleOrNull()
+            ?: releases.singleOrNull()?.takeIf { e.artist.isBlank() && groupId == null }
     }
 
     fun album(e: ChartEntry, lastFm: Boolean = false): Album? {
@@ -163,6 +215,7 @@ internal fun chartView(
     songCount: Long?, artistCount: Long?, index: LibraryIndex, count: Int = 50, lastFm: Boolean = false,
 ): StatsView {
     val library = index.chartLibrary
+    val observedGroups = if (lastFm) emptyMap() else library.observedReleaseGroups(albums)
     val occurrences = mutableMapOf<String, Int>()
     val repeated = artists.groupingBy { chartKey(it.name) }.eachCount()
     // Last.fm can report different IDs for the same named release or credit.
@@ -190,7 +243,7 @@ internal fun chartView(
                 open = here?.let { Page.Artist(it.id, it.name) }, url = e.url.takeIf { here == null }, mbid = e.mbid)
         },
         topAlbums = albums.take(count).map { e ->
-            val here = if (lastFm) match(e, library::album) else library.listenBrainzAlbum(e)
+            val here = if (lastFm) match(e, library::album) else library.listenBrainzAlbum(e, observedGroups)
             StatItem(e.name, e.label(here != null), here?.coverArt, e.plays,
                 open = here?.let { Page.Album(it.id) }, url = e.url.takeIf { here == null }, mbid = e.mbid)
         },
