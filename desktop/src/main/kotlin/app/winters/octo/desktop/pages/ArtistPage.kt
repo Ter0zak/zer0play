@@ -415,6 +415,8 @@ private fun ArtistBody(app: AppState, visit: Visit, id: String, fallbackName: St
                         EditableArtistPicture(app, id, modifier, onPictureChanged = {
                             val client = connection?.client ?: return@EditableArtistPicture
                             ArtistExtrasCache.remove(serverKey, id)
+                            val key = serverKey to id
+                            app.artistPictureChanges[key] = (app.artistPictureChanges[key] ?: 0) + 1
                             coverArt = client.artist(id).coverArt
                             pictureChanged = true
                         }, menu = { close ->
@@ -688,12 +690,16 @@ private fun Biography(text: String, beside: Boolean = false) {
 // over their first letter, which shows whenever there is no picture (or
 // while it loads), so the page never waits on one.
 @Composable
-private fun ArtistPicture(name: String, coverArt: String?, url: String?, modifier: Modifier) {
+internal fun ArtistPicture(
+    name: String, coverArt: String?, url: String?, modifier: Modifier,
+    shape: androidx.compose.ui.graphics.Shape = ArtistShapes.header,
+    size: androidx.compose.ui.unit.Dp = PageSize.HeaderArt,
+) {
     val client = LocalCovers.current
     val context = LocalPlatformContext.current
-    Box(modifier.clip(ArtistShapes.header).background(OctoColors.BackgroundTertiary), contentAlignment = Alignment.Center) {
+    Box(modifier.clip(shape).background(OctoColors.BackgroundTertiary), contentAlignment = Alignment.Center) {
         Txt(monogramOf(name), PageType.monogram, OctoColors.TextMuted)
-        val px = with(LocalDensity.current) { PageSize.HeaderArt.roundToPx() }
+        val px = with(LocalDensity.current) { size.roundToPx() }
         val request = remember(client, coverArt, url, px) {
             when {
                 coverArt != null && client != null -> coverRequest(context, client, coverArt, coverBucket(px)).build()
@@ -702,6 +708,6 @@ private fun ArtistPicture(name: String, coverArt: String?, url: String?, modifie
             }
         }
         if (request != null) AsyncImage(model = request, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-        Box(Modifier.matchParentSize().artworkRim(ArtistShapes.header))
+        Box(Modifier.matchParentSize().artworkRim(shape))
     }
 }

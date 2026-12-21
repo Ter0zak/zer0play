@@ -515,6 +515,7 @@ class AppState(
     private val starOverrides = mutableStateMapOf<String, Boolean>()
     private val starOrder = ArrayDeque<String>()
 
+    internal val artistPictureChanges = mutableStateMapOf<Pair<String, String>, Int>()
     internal val ratingOverrides = mutableStateMapOf<String, Int>()
     private val ratingOrder = ArrayDeque<String>()
 

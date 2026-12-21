@@ -2,6 +2,12 @@ package app.winters.octo.desktop.ter0
 
 import app.winters.octo.desktop.ui.MediaCard
 import app.winters.octo.desktop.pages.ArtistCard
+import app.winters.octo.desktop.pages.ArtistPicture
+import app.winters.octo.desktop.ui.ShelfCardWidth
+import app.winters.octo.subsonic.SubsonicException
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withTimeoutOrNull
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.FlowRow
@@ -114,10 +120,43 @@ internal fun fanRecommendations(artist: Artist, similar: List<Artist>, local: Li
     }
 }
 
+private data class FanPortrait(val cover: String?, val url: String? = null)
+
+private val fanPortraitReads = Semaphore(3)
+
 // A matching library artist opens their local page. Outside artists open on Last.fm.
 @Composable
 fun FanCard(app: AppState, artist: Artist, inLibrary: Boolean) {
-    if (inLibrary) return ArtistCard(app, artist)
+    if (inLibrary) {
+        val connection = app.connection
+        val key = connection?.client?.primaryUrl?.toString().orEmpty() to artist.id
+        val revision = app.artistPictureChanges[key] ?: 0
+        val portrait by produceState<FanPortrait?>(null, connection, artist.id, revision) {
+            val client = connection?.client ?: return@produceState
+            value = withContext(Dispatchers.IO) {
+                fanPortraitReads.withPermit {
+                    withTimeoutOrNull(8_000) {
+                        try {
+                            val cover = client.artist(artist.id).coverArt?.takeIf(String::isNotBlank)
+                            val url = if (cover == null) client.artistInfo(artist.id, similar = 0).largeImageUrl
+                                ?.takeIf(String::isNotBlank) else null
+                            FanPortrait(cover, url)
+                        } catch (_: SubsonicException) {
+                            null
+                        }
+                    }
+                }
+            }
+        }
+        val found = portrait
+        ArtistCard(app, artist, picture = found?.let { result ->
+            { modifier, shape ->
+                ArtistPicture(artist.name, result.cover ?: artist.coverArt.takeIf { result.url == null },
+                    result.url, modifier, shape, ShelfCardWidth)
+            }
+        })
+        return
+    }
     val q = URLEncoder.encode(artist.name, Charsets.UTF_8)
     Box(Modifier.alpha(0.45f)) {
         MediaCard(artist.name, "Not in your library", artist.coverArt, onOpen = { app.openUrl("https://www.last.fm/music/$q") }, round = true)

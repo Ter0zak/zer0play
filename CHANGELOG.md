@@ -3,6 +3,11 @@
 The version shows in Settings > About. The middle number goes up for new
 features, the last one for fixes.
 
+## 1.5.10
+
+- **Fans also like** loads the same artist artwork as the artist page,
+  including custom pictures uploaded to Navidrome.
+
 ## 1.5.9
 
 - Artist pages and Play/Shuffle now include featured and compilation track

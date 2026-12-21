@@ -222,7 +222,10 @@ fun ArtistsPage(app: AppState, visit: Visit) {
 }
 
 @Composable
-fun ArtistCard(app: AppState, artist: Artist, outside: Boolean = false) {
+fun ArtistCard(
+    app: AppState, artist: Artist, outside: Boolean = false,
+    picture: (@Composable (Modifier, androidx.compose.ui.graphics.Shape) -> Unit)? = null,
+) {
     MediaCard(
         artist.name,
         if (artist.albumCount > 0) countText(artist.albumCount, "album") else null,
@@ -231,6 +234,7 @@ fun ArtistCard(app: AppState, artist: Artist, outside: Boolean = false) {
         onMenu = artistMenu(app, artist, outside),
         round = true,
         online = outside,
+        picture = picture,
     )
 }
 
