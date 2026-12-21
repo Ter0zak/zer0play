@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import app.winters.octo.catalog.searchKey
 import app.winters.octo.design.GlassField
 import app.winters.octo.design.OctoIcons
 import app.winters.octo.desktop.library.LibraryIndex
@@ -19,6 +18,7 @@ import java.time.ZoneId
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -97,6 +97,13 @@ internal class ListenBrainz(
             if (range == null) {
                 suspend fun top(kind: String) = get(kind, true, mapOf("range" to "all_time", "count" to "50"))
                 val plays = get("listen-count").word("count")?.toLongOrNull() ?: error("Missing listen count")
+                history.allTimeLock.withLock {
+                    val saved = history.allTimeBrainz
+                    if (plays > 0 && saved?.expected == plays && saved.totals.count == plays) {
+                        return@withContext saved.totals.view(limit)
+                    }
+                    if (plays == 0L) history.allTimeBrainz = null
+                }
                 val artists = top("artists")
                 val albums = top("releases")
                 val songs = top("recordings")
@@ -107,23 +114,13 @@ internal class ListenBrainz(
                 if (plays == 0L || (charts.topArtists.isNotEmpty() && charts.topAlbums.isNotEmpty() && charts.topSongs.isNotEmpty())) {
                     return@withContext charts
                 }
-                // New imports can have a count but no computed charts. Aggregate
-                // one page at a time without retaining the entire listening history.
-                if (limit == 50) history.allTimeBrainz?.takeIf { it.plays == plays }?.let { return@withContext it }
-                val totals = ListenTotals(index, null)
-                onProgress(0, plays)
-                try {
-                    pages(0, Instant.now().epochSecond + 1, zone, totals::add) {
-                        onProgress(totals.count, plays)
+                history.allTimeLock.withLock {
+                    try {
+                        historyReview(index, zone, limit, history, charts, onProgress)
+                    } catch (_: IOException) {
+                        charts.copy(chartsPending = true)
                     }
-                } catch (_: IOException) {
-                    return@withContext charts.copy(chartsPending = true)
                 }
-                if (totals.count == 0L) return@withContext charts.copy(chartsPending = true)
-                if (totals.count < plays) return@withContext totals.view(limit).copy(
-                    plays = plays, heardMs = plays * index.chartLibrary.averageDurationMs, chartsPending = true,
-                )
-                totals.view(limit).also { if (limit == 50) history.allTimeBrainz = it }
             } else {
                 val totals = ListenTotals(index, range)
                 val days = history.brainz.read(range.start, range.end, LocalDate.now(zone), emptyList()) { start, end ->
@@ -137,10 +134,52 @@ internal class ListenBrainz(
             }
         }
 
+    private suspend fun historyReview(
+        index: LibraryIndex, zone: ZoneId, limit: Int, history: ReviewHistory,
+        charts: StatsView, onProgress: (Long, Long) -> Unit,
+    ): StatsView {
+        val plays = charts.plays
+        val before = Instant.now().epochSecond + 1
+        val saved = history.allTimeBrainz
+        // Stage new listens separately. A deletion or backdated import makes
+        // the count disagree, in which case the old totals cannot be extended.
+        if (saved != null && plays > saved.expected && saved.newest > 0) {
+            val extra = ListenTotals(index, null)
+            var newest = saved.newest
+            // Include one older listen so a normal append ends in a single request.
+            val batch = minOf(PAGE_SIZE.toLong(), plays - saved.expected + 1).toInt()
+            pages(saved.newest + 1, before, zone, { day, credit, at ->
+                newest = maxOf(newest, at)
+                extra.add(day, credit)
+            }, pageSize = batch)
+            if (extra.count == plays - saved.expected) {
+                saved.totals.merge(extra)
+                saved.newest = newest
+                saved.expected = plays
+            }
+        }
+        val state = saved?.takeIf { it.expected == plays } ?: AllTimeHistory(plays, ListenTotals(index, null))
+            .also { history.allTimeBrainz = it }
+        val totals = state.totals
+        if (totals.count < plays) {
+            onProgress(totals.count, plays)
+            pages(0, state.oldest ?: before, zone, { day, credit, at ->
+                totals.add(day, credit)
+                state.newest = maxOf(state.newest, at)
+                state.oldest = minOf(state.oldest ?: at, at)
+            }) { onProgress(totals.count, plays) }
+        }
+        if (totals.count == 0L) return charts.copy(chartsPending = true)
+        if (totals.count < plays) return totals.view(limit).copy(
+            plays = plays, heardMs = plays * index.chartLibrary.averageDurationMs, chartsPending = true,
+        )
+        return totals.view(limit)
+    }
+
     private suspend fun listens(start: LocalDate, end: LocalDate, zone: ZoneId): Map<LocalDate, List<ListenCredit>> {
         val from = start.atStartOfDay(zone).toEpochSecond()
         val days = mutableMapOf<LocalDate, MutableList<ListenCredit>>()
-        pages(from, end.atStartOfDay(zone).toEpochSecond(), zone, { day, credit ->
+        pages(from, end.atStartOfDay(zone).toEpochSecond(), zone, { day, credit, _ ->
             days.getOrPut(day) { mutableListOf() }.add(credit)
         })
         return days
@@ -148,11 +187,11 @@ internal class ListenBrainz(
 
     private suspend fun pages(
         from: Long, until: Long, zone: ZoneId,
-        add: (LocalDate, ListenCredit) -> Unit, afterPage: () -> Unit = {},
+        add: (LocalDate, ListenCredit, Long) -> Unit, pageSize: Int = PAGE_SIZE, afterPage: () -> Unit = {},
     ) {
         var before = until
         while (before > from) {
-            val payload = get("listens", params = mapOf("max_ts" to "$before", "count" to "$PAGE_SIZE"))
+            val payload = get("listens", params = mapOf("max_ts" to "$before", "count" to "$pageSize"))
             if (payload["listens"] !is JsonArray) throw IOException("Missing ListenBrainz history.")
             val page = payload.list("listens")
             var oldest = before
@@ -161,15 +200,21 @@ internal class ListenBrainz(
                 oldest = minOf(at, oldest)
                 if (at in from until before) {
                     val day = Instant.ofEpochSecond(at).atZone(zone).toLocalDate()
-                    add(day, creditOf(listen.fields("track_metadata")))
+                    add(day, creditOf(listen.fields("track_metadata")), at)
                 }
             }
             afterPage()
-            if (page.size < PAGE_SIZE || oldest <= from) break
+            if (page.size < pageSize || oldest <= from) break
             check(oldest < before) { "ListenBrainz history did not advance." }
             before = oldest
         }
     }
+}
+
+// The page cursor and aggregate live only in this profile's in-memory cache.
+internal class AllTimeHistory(var expected: Long, val totals: ListenTotals) {
+    var newest = 0L
+    var oldest: Long? = null
 }
 
 internal class ListenCredit(
@@ -191,7 +236,7 @@ private fun creditOf(metadata: JsonObject): ListenCredit {
 
 // Aggregate all listens, including recordings with no local match. Never
 // substitute the performer on the album cover for the recording credit.
-private class ListenTotals(private val index: LibraryIndex, private val range: StatsRange?) {
+internal class ListenTotals(private val index: LibraryIndex, private val range: StatsRange?) {
     private val artists = LinkedHashMap<String, ChartEntry>()
     private val albums = LinkedHashMap<String, ChartEntry>()
     private val recordings = LinkedHashMap<String, ChartEntry>()
@@ -201,7 +246,7 @@ private class ListenTotals(private val index: LibraryIndex, private val range: S
         private set
 
     private fun MutableMap<String, ChartEntry>.increment(kind: String, name: String, id: String?, artist: String = "", ids: List<String> = emptyList(), release: String? = null) {
-        val key = id ?: "name:${searchKey(name)}|${searchKey(artist)}|${ids.sorted()}"
+        val key = id ?: "name:${chartKey(name)}|${chartKey(artist)}|${ids.sorted()}"
         val before = this[key]
         this[key] = before?.copy(plays = before.plays + 1) ?: ChartEntry(name, artist, 1, musicLink(kind, id), id, ids, release)
     }
@@ -219,11 +264,22 @@ private class ListenTotals(private val index: LibraryIndex, private val range: S
         recordings.increment("recording", title, recording, artist, ids, release)
     }
 
+    fun merge(newer: ListenTotals) {
+        check(range == null && newer.range == null)
+        fun MutableMap<String, ChartEntry>.include(rows: Map<String, ChartEntry>) {
+            for ((key, row) in rows) this[key] = row.copy(plays = row.plays + (this[key]?.plays ?: 0L))
+        }
+        artists.include(newer.artists)
+        albums.include(newer.albums)
+        recordings.include(newer.recordings)
+        count += newer.count
+    }
+
     fun view(limit: Int): StatsView {
         // Imported listens often lack IDs. Resolve them after seeing every
         // credit so a second namesake cannot change the result by page order.
         fun Map<String, ChartEntry>.top(): List<ChartEntry> = values
-            .groupBy { searchKey(it.name) to searchKey(it.artist) }
+            .groupBy { chartKey(it.name) to chartKey(it.artist) }
             .values.flatMap { rows ->
                 val tagged = rows.filter { it.mbid != null }
                 val credits = rows.map { it.artistIds }.filter { it.isNotEmpty() }.map { it.toSet() }.distinct()

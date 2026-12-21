@@ -216,6 +216,76 @@ class OneThreeTest {
     }
 
     @Test
+    fun refreshReusesAllTimeHistoryAndCountsOnlyNewListens() = runBlocking {
+        MockWebServer().use { server ->
+            server.start()
+            val cache = ChartCache()
+            val reader = server.reader()
+            suspend fun refresh() = cache.review(index, StatsSource.ListenBrainz, listOf("music fan"), null, true) {
+                reader.review(index, null, history = it)
+            }
+            fun missingCharts(count: Int) {
+                server.payload(""""count":$count""")
+                repeat(3) { server.enqueue(MockResponse.Builder().code(204).build()) }
+            }
+            fun listen(at: Int) = """{"listened_at":$at,"track_metadata":{"artist_name":"One","track_name":"Voice"}}"""
+            missingCharts(2)
+            server.payload(""""listens":[${listen(200)},${listen(100)}]""")
+            assertEquals(2L, refresh().plays)
+            server.payload(""""count":2""")
+            assertEquals(2L, refresh().plays)
+            assertEquals(6, server.requestCount)
+            missingCharts(3)
+            server.payload(""""listens":[${listen(300)},${listen(200)}]""")
+            assertEquals(3L, refresh().topSongs.single().plays)
+            repeat(10) { server.takeRequest() }
+            assertEquals("2", server.takeRequest().url.queryParameter("count"))
+            missingCharts(1)
+            server.payload(""""listens":[${listen(100)}]""")
+            assertEquals(1L, refresh().topSongs.single().plays)
+        }
+    }
+
+    @Test
+    fun interruptedHistoryResumesBeforeTheOldestCompletedPage() = runBlocking {
+        MockWebServer().use { server ->
+            server.start()
+            val reader = server.reader()
+            val history = ReviewHistory()
+            fun charts() {
+                server.payload(""""count":1001""")
+                repeat(3) { server.enqueue(MockResponse.Builder().code(204).build()) }
+            }
+            fun listen(at: Int) = """{"listened_at":$at,"track_metadata":{"artist_name":"One","track_name":"Voice"}}"""
+            charts()
+            server.payload(""""listens":[${(1001 downTo 2).joinToString(",") { listen(it) }}]""")
+            server.enqueue(MockResponse.Builder().code(503).build())
+            assertTrue(reader.review(index, null, history = history).chartsPending)
+            charts()
+            server.payload(""""listens":[${listen(1)}]""")
+            val progress = mutableListOf<Long>()
+            val view = reader.review(index, null, history = history) { done, _ -> progress.add(done) }
+            assertEquals(listOf(1000L, 1001L), progress)
+            assertEquals(1001L, view.topSongs.single().plays)
+            repeat(10) { server.takeRequest() }
+            assertEquals("2", server.takeRequest().url.queryParameter("max_ts"))
+        }
+    }
+
+    @Test
+    fun chartMatchingHandlesPunctuationAndAlternateEditions() {
+        val artist = singers.first().copy(name = "Girl’s Group")
+        val library = LibraryIndex(listOf(seed.copy(artist = artist.name)),
+            listOf(release.copy(name = "28 Reasons", artist = artist.name)), listOf(artist))
+        val album = ChartEntry("28 Reasons - The 1st Mini Album", "Girl's Group", 7, mbid = "alternate")
+        val song = ChartEntry("Voice", "Girl's Group", 5, mbid = "alternate")
+        val view = chartView(emptyList(), listOf(album), listOf(song), 7, null, null, library)
+        assertEquals(Page.Album("r"), view.topAlbums.single().open)
+        assertEquals("s", view.topSongs.single().song?.id)
+        assertEquals(chartKey("LATE O' CLOCK"), chartKey("LATE O’ CLOCK"))
+    }
+
+    @Test
     fun calendarReviewsPageBackAcrossDaylightSavingAndKeepOutsideListens() = runBlocking {
         MockWebServer().use { server ->
             server.start()

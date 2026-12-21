@@ -1,11 +1,14 @@
 package app.winters.octo.desktop.ter0
 
 import java.time.LocalDate
+import kotlinx.coroutines.sync.Mutex
 
 // Each ChartCache owns one history for its current library, profiles and time
 // zone. Keep the two services separate and never store raw API responses.
-internal class ReviewHistory(val lastFm: HistoryDays<Long> = HistoryDays()) {
-    var allTimeBrainz: StatsView? = null
+internal class ReviewHistory {
+    val lastFm = HistoryDays<Long>()
+    val allTimeLock = Mutex()
+    var allTimeBrainz: AllTimeHistory? = null
     val brainz = HistoryDays<List<ListenCredit>>(maxWeight = 40_000) { it.size }
 }
 
@@ -32,6 +35,15 @@ internal class HistoryDays<T : Any>(
         size += cost - (previous?.let { weight(it.data) } ?: 0)
         while (saved.size > 730 || size > maxWeight) {
             size -= weight(saved.remove(saved.keys.first())!!.data)
+        }
+    }
+
+    @Synchronized
+    fun invalidate(start: LocalDate, end: LocalDate) {
+        saved.entries.removeAll { (day, entry) ->
+            val remove = day >= start && day < end
+            if (remove) size -= weight(entry.data)
+            remove
         }
     }
 

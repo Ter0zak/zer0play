@@ -1,5 +1,6 @@
 package app.winters.octo.desktop.ter0
 
+import app.winters.octo.catalog.SongIdentity
 import app.winters.octo.catalog.searchKey
 import app.winters.octo.desktop.library.LibraryIndex
 import app.winters.octo.desktop.nav.Page
@@ -30,6 +31,10 @@ internal fun chartArtistNames(index: LibraryIndex): Map<String, String> {
     }
 }
 
+internal fun chartKey(text: String) = searchKey(SongIdentity.fold(text))
+
+private val albumSuffix = Regex(""" - (?:the )?\d+(?:st|nd|rd|th) (?:mini |full )?album$""")
+
 internal class ChartLibrary(index: LibraryIndex) {
     val averageDurationMs by lazy {
         val seconds = index.songs.asSequence().map { it.duration }.filter { it > 0 }.average()
@@ -38,12 +43,12 @@ internal class ChartLibrary(index: LibraryIndex) {
 
     private val artists = index.artists.associateBy { it.id }
     private val artistsById = index.artists.groupBy { it.musicBrainzId.identifier() }
-    private val artistsByName = index.artists.groupBy { searchKey(it.name) }
+    private val artistsByName = index.artists.groupBy { chartKey(it.name) }
     private val albumsById = index.albums.groupBy { it.musicBrainzId.identifier() }
-    private val albumsByName = index.albums.groupBy { searchKey(it.name) }
+    private val albumsByName = index.albums.groupBy { chartKey(it.name) }
     private val releases = index.albums.associate { it.id to it.musicBrainzId.identifier() }
     private val songsById = index.songs.groupBy { it.musicBrainzId.identifier() }
-    private val songsByTitle = index.songs.groupBy { searchKey(it.title) }
+    private val songsByTitle = index.songs.groupBy { chartKey(it.title) }
 
     private fun namedArtists(name: String, lastFm: Boolean): List<Artist> {
         val matches = artistsByName[name].orEmpty()
@@ -55,15 +60,15 @@ internal class ChartLibrary(index: LibraryIndex) {
     fun artist(e: ChartEntry, lastFm: Boolean = false): Artist? {
         val id = e.mbid.identifier()
         if (id != null) artistsById[id]?.firstOrNull()?.let { return it }
-        return namedArtists(searchKey(e.name), lastFm).singleOrNull()?.takeIf { id == null || it.musicBrainzId.identifier() == null }
+        return namedArtists(chartKey(e.name), lastFm).singleOrNull()?.takeIf { id == null || it.musicBrainzId.identifier() == null }
     }
 
     private fun agrees(e: ChartEntry, credit: String?, ids: List<String>, names: List<String>, lastFm: Boolean): Boolean {
         val known = ids.distinct().mapNotNull { artists[it]?.musicBrainzId.identifier() }
         if (known.isNotEmpty() && e.artistIds.isNotEmpty()) return e.artistIds.any { it.identifier() in known }
-        val name = searchKey(e.artist)
+        val name = chartKey(e.artist)
         if (name.isBlank() || namedArtists(name, lastFm).size > 1) return false
-        return searchKey(credit.orEmpty()) == name || names.any { searchKey(it) == name }
+        return chartKey(credit.orEmpty()) == name || names.any { chartKey(it) == name }
     }
 
     fun song(e: ChartEntry, lastFm: Boolean = false): Song? {
@@ -71,7 +76,7 @@ internal class ChartLibrary(index: LibraryIndex) {
         val release = e.releaseId.identifier()
         val exact = id?.let(songsById::get)
         if (!exact.isNullOrEmpty()) return exact.firstOrNull { release != null && releases[it.albumId] == release } ?: exact.first()
-        val candidates = songsByTitle[searchKey(e.name)].orEmpty().filter { song ->
+        val candidates = songsByTitle[chartKey(e.name)].orEmpty().filter { song ->
             (id == null || song.musicBrainzId.identifier() == null) &&
                 agrees(e, song.artist, listOfNotNull(song.artistId) + song.artists.map { it.id },
                     song.artists.map { it.name } + listOfNotNull(song.displayArtist), lastFm)
@@ -83,7 +88,7 @@ internal class ChartLibrary(index: LibraryIndex) {
     fun album(e: ChartEntry, lastFm: Boolean = false): Album? {
         val id = e.mbid.identifier()
         if (id != null) albumsById[id]?.firstOrNull()?.let { return it }
-        return albumsByName[searchKey(e.name)]?.filter { album ->
+        return albumsByName[chartKey(e.name)]?.filter { album ->
             (id == null || album.musicBrainzId.identifier() == null) &&
                 agrees(e, album.artist, listOfNotNull(album.artistId) + album.artists.map { it.id },
                     album.artists.map { it.name } + listOfNotNull(album.displayArtist), lastFm)
@@ -96,14 +101,15 @@ internal fun chartView(
     songCount: Long?, artistCount: Long?, index: LibraryIndex, count: Int = 50, lastFm: Boolean = false,
 ): StatsView {
     val library = index.chartLibrary
-    val repeated = artists.groupingBy { searchKey(it.name) }.eachCount()
+    val occurrences = mutableMapOf<String, Int>()
+    val repeated = artists.groupingBy { chartKey(it.name) }.eachCount()
     // Last.fm can report different IDs for the same named release or credit.
     // Retry with names only when the normal lookup failed. Keep namesakes separate.
     fun <T> match(entry: ChartEntry, lookup: (ChartEntry, Boolean) -> T?): T? {
         lookup(entry, lastFm)?.let { return it }
         if (!lastFm || (entry.mbid == null && entry.artistIds.isEmpty())) return null
         val artist = entry.artist.ifBlank { entry.name }
-        if ((repeated[searchKey(artist)] ?: 0) > 1) return null
+        if ((repeated[chartKey(artist)] ?: 0) > 1) return null
         if (entry.mbid != null && entry.artistIds.isNotEmpty()) {
             lookup(entry.copy(mbid = null), true)?.let { return it }
         }
@@ -116,21 +122,31 @@ internal fun chartView(
         plays, plays * library.averageDurationMs, (songCount ?: tracks.size.toLong()).toInt(), (artistCount ?: artists.size.toLong()).toInt(),
         topArtists = artists.take(count).map { e ->
             val here = match(e, library::artist)
-            val suffix = e.mbid?.takeIf { (repeated[searchKey(e.name)] ?: 0) > 1 }?.let { " · " + it.take(8) }.orEmpty()
+            val occurrence = occurrences.merge(chartKey(e.name), 1, Int::plus) ?: 1
+            val suffix = if (occurrence == 1) "" else " ($occurrence)"
             StatItem(e.name + suffix, e.label(here != null), here?.coverArt, e.plays,
                 open = here?.let { Page.Artist(it.id, it.name) }, url = e.url.takeIf { here == null }, mbid = e.mbid)
         },
         topAlbums = albums.take(count).map { e ->
             // Different editions can have different release IDs. Require a
             // unique title and matching performer before opening another edition.
-            val here = match(e, library::album) ?: if (!lastFm && e.mbid != null) {
+            val here = match(e, library::album) ?: if (!lastFm) {
+                val title = chartKey(e.name)
+                val short = title.replace(albumSuffix, "")
                 library.album(e.copy(mbid = null), lastFm = true)
+                    ?: short.takeIf { it.isNotBlank() && it != title }?.let {
+                        library.album(e.copy(name = it, mbid = null), lastFm = true)
+                    }
             } else null
             StatItem(e.name, e.label(here != null), here?.coverArt, e.plays,
                 open = here?.let { Page.Album(it.id) }, url = e.url.takeIf { here == null }, mbid = e.mbid)
         },
         topSongs = tracks.take(count).map { e ->
-            val here = match(e, library::song)
+            val here = match(e, library::song) ?: if (!lastFm && e.mbid != null) {
+                // ListenBrainz can map an imported listen to a different recording.
+                // Keep the credited artist IDs and require an unambiguous title.
+                library.song(e.copy(mbid = null), lastFm = true)
+            } else null
             StatItem(e.name, e.label(here != null), here?.coverArt, e.plays,
                 song = here, url = e.url.takeIf { here == null }, mbid = e.mbid)
         },
@@ -196,8 +212,15 @@ internal class ChartCache {
         val key = source to range
         if (forceRefresh) {
             if (source == StatsSource.ListenBrainz) {
-                views.keys.removeAll { it.first == source }
-                history = ReviewHistory(history.lastFm)
+                views.remove(key)
+                if (range != null) {
+                    val today = LocalDate.now()
+                    val start = if (range.end > today) maxOf(range.start, today.minusDays(1)) else range.start
+                    history.brainz.invalidate(start, range.end)
+                    views.keys.removeAll { (service, dates) ->
+                        service == source && dates != null && dates.start < range.end && dates.end > start
+                    }
+                }
             } else views.remove(key)
         }
         val lifetime = if (range != null && range.end <= LocalDate.now()) 86_400_000L else 300_000L
