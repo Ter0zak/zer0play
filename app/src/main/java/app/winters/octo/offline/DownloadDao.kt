@@ -233,6 +233,12 @@ interface DownloadDao {
     @Query("SELECT * FROM download WHERE trackId = :trackId")
     suspend fun forTrack(trackId: String): List<DownloadEntity>
 
+    @Query("SELECT * FROM download WHERE sourceId = :sourceId AND state = 'Failed'")
+    suspend fun failedForSource(sourceId: String): List<DownloadEntity>
+
+    @Query("SELECT EXISTS(SELECT 1 FROM download WHERE sourceId = :sourceId AND state = 'Failed')")
+    suspend fun hasFailed(sourceId: String): Boolean
+
     // The oldest download from this server still waiting.
     @Query("SELECT * FROM download WHERE state = 'Queued' AND sourceId = :sourceId ORDER BY addedAt, title LIMIT 1")
     suspend fun nextQueued(sourceId: String): DownloadEntity?

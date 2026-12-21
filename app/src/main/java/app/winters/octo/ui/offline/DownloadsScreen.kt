@@ -152,6 +152,10 @@ class OfflineDownloadsViewModel @Inject constructor(
         .map { loaders.downloadTotals().any(it) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
+    val hasFailed = combine(offline.version, source) { _, id -> id }.conflate()
+        .map { id -> id != null && downloads.hasFailed(id) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+
     // How many are on the phone and the room they take, by counts on the
     // done rows, following the set of downloaded songs.
     val done: StateFlow<Pair<Int, Long>?> = combine(offline.doneVersion, source) { _, s -> s }.conflate()
@@ -206,6 +210,7 @@ class OfflineDownloadsViewModel @Inject constructor(
     fun remove(trackId: String) = offline.remove(trackId) { restore -> feedback.undoable("Download removed", restore) }
     fun removeAll() = offline.removeAll()
     fun retry(trackId: String) = offline.retry(trackId)
+    fun retryAll() = offline.retryAll()
 
     fun setOrder(order: SortOrder) {
         viewModelScope.launch { sorting.set(SortList.Downloads, order) }
@@ -253,6 +258,7 @@ private val RowShape = RoundedCornerShape(12.dp)
 fun DownloadsScreen(onBack: () -> Unit, vm: OfflineDownloadsViewModel = hiltViewModel()) {
     val handle by vm.pages.collectAsStateWithLifecycle()
     val names by vm.playlistNames.collectAsStateWithLifecycle()
+    val hasFailed by vm.hasFailed.collectAsStateWithLifecycle()
     val anyKnown by vm.any.collectAsStateWithLifecycle()
     val done by vm.done.collectAsStateWithLifecycle()
     val offlineBytes by vm.offlineBytes.collectAsStateWithLifecycle()
@@ -278,10 +284,17 @@ fun DownloadsScreen(onBack: () -> Unit, vm: OfflineDownloadsViewModel = hiltView
             )
             if (paged != null && asked != null && anyKnown != null) {
                 TopOnNewOrder(asked.order, state)
-                val items = rememberListRows(paged, state, above = if (anyKnown == false) 2 else 1)
+                val items = rememberListRows(paged, state, above = if (anyKnown == false || hasFailed) 2 else 1)
                 LazyColumn(Modifier.fillMaxSize(), state = state, contentPadding = PaddingValues(top = 4.dp, bottom = 140.dp)) {
                     item(key = "storage") {
                         DownloadStorage(offlineBytes, audioCacheBytes, vm.coverCacheBytes, vm.clearingCache, vm::clearCaches)
+                    }
+                    if (hasFailed && anyKnown == true) {
+                        item(key = "retry-failed") {
+                            Box(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) {
+                                QuietButton("Retry all downloads", onClick = vm::retryAll)
+                            }
+                        }
                     }
                     if (anyKnown == false) {
                         item(key = "empty") {

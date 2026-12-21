@@ -376,6 +376,19 @@ class OfflineDownloads @Inject constructor(
         }
     }
 
+    fun retryAll() {
+        val sourceId = serverInUse() ?: return
+        scope.launch {
+            book.transaction(db) {
+                dao.failedForSource(sourceId).forEach { row ->
+                    tries.forget(key(row))
+                    book.setState(row.sourceId, row.serverId, DownloadStatus.Queued)
+                }
+            }
+            poke()
+        }
+    }
+
     // Deletes the downloads of a server taken off the list, files and all.
     suspend fun forgetSource(sourceId: String) {
         bypassCache.clearSource(sourceId)

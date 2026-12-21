@@ -235,18 +235,23 @@ class ArtistExtrasSource @Inject constructor(
 
     // Artists like this one, each opening in the library when it is there.
     private suspend fun similarArtists(sourceId: String, artist: ArtistEntity, info: ArtistInfo): List<SimilarArtist> {
-        val others = info.similarArtist.filter { it.id.isNotEmpty() && !SongIdentity.sameArtistName(it.name, artist.name) }
+        val others = info.similarArtist.filter { it.id.isNotEmpty() && it.id != artist.id }
         if (others.isEmpty()) return emptyList()
-        val library = catalog.artistsWithKeys(others.map { searchKey(it.name) }.distinct()).associateBy { matchKey(it.name) }
-        return others.map { other ->
-            val known = library[matchKey(other.name)]
+        val library = catalog.artistsWithKeys(others.map { searchKey(it.name) }.distinct())
+        val byId = catalog.artistsWithIds(others.map { it.id }.distinct()).associateBy { it.id }
+        val byName = library.groupBy { matchKey(it.name) }
+        return others.mapNotNull { other ->
+            val known = byId[other.id] ?: byName[matchKey(other.name)]?.singleOrNull()
+            if (known?.id == artist.id || (known == null && SongIdentity.sameArtistName(other.name, artist.name))) {
+                return@mapNotNull null
+            }
             SimilarArtist(
                 name = known?.name ?: other.name,
                 artwork = known?.artwork ?: onlineArtwork(sourceId, other.coverArt),
                 libraryId = known?.id,
                 serverId = other.id,
             )
-        }.distinctBy { it.libraryId ?: it.serverId }
+        }.distinctBy { it.libraryId ?: "online:" + matchKey(it.name) }
     }
 
     private suspend fun extensionsOf(server: String, client: SubsonicClient): Set<String> =

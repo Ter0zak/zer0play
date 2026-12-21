@@ -84,7 +84,10 @@ interface CatalogDao {
     @Query(
         """
         SELECT t.* FROM track t LEFT JOIN album a ON a.id = t.albumId
-        WHERE t.artistId = :artistId
+        WHERE t.artistId = :artistId OR EXISTS (
+            SELECT 1 FROM source_track st JOIN artist ar ON ar.id = :artistId
+            WHERE st.mergedId = t.id AND instr(char(10) || lower(st.artists) || char(10), char(10) || lower(ar.name) || char(10)) > 0
+        )
         ORDER BY COALESCE(a.year, 0) DESC, a.sortKey, t.albumId, t.albumOrder
         """,
     )
@@ -164,6 +167,9 @@ interface CatalogDao {
 
     @Query("SELECT * FROM album WHERE searchKey IN (:keys)")
     suspend fun albumsWithKeys(keys: List<String>): List<AlbumEntity>
+
+    @Query("SELECT * FROM artist WHERE id IN (:ids)")
+    suspend fun artistsWithIds(ids: List<String>): List<ArtistEntity>
 
     @Query("SELECT * FROM artist WHERE searchKey IN (:keys)")
     suspend fun artistsWithKeys(keys: List<String>): List<ArtistEntity>
