@@ -1,3 +1,8 @@
+## 1.1.10
+
+- **Track-only artists in the library**: server syncs now retain artists who only appear on individual song credits (without owning an album), and library merging keeps those artists and their song counts instead of dropping them.
+- **Local artist routing & pre-resync fallback**: opening an online artist link (including similar-artist links matched by server-scoped ID) routes directly to the local artist page when available. If you have not run a full resync yet, any credited tracks already in your library remain visible and playable from the artist page instead of showing *Not in your library*.
+
 ## 1.1.9
 
 - **Artist track credits & similar artists**: artist pages now include tracks where the artist is credited alongside other artists, and similar-artist links match library artists by ID first without duplicate or self entries.
