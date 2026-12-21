@@ -8,6 +8,9 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
 
@@ -24,12 +27,13 @@ internal object ArtistCommunity {
         .build()
     private val musicBrainzPace = RequestPace(1100)
 
-    private suspend fun get(url: String, pace: RequestPace) = withTimeoutOrNull(8_000) {
+    private suspend fun get(url: String, pace: RequestPace, json: JsonObject? = null) = withTimeoutOrNull(8_000) {
         try {
             pace.waitTurn()
             val request = Request.Builder().url(url)
                 .header("User-Agent", "zer0play/1.4 (https://github.com/Ter0zak/zer0play)")
                 .header("Accept", "application/json")
+                .apply { if (json != null) post(json.toString().toRequestBody("application/json".toMediaType())) }
                 .build()
             val (response, body) = runInterruptible(Dispatchers.IO) {
                 http.newCall(request).execute().use { it to if (it.isSuccessful) it.body.string() else null }
@@ -43,14 +47,30 @@ internal object ArtistCommunity {
         }
     }
 
-    suspend fun recordings(mbid: String): List<ChartEntry> {
-        val rows = get("https://api.listenbrainz.org/1/popularity/top-recordings-for-artist/$mbid", listenPace) as? JsonArray
-        return rows.orEmpty().filterIsInstance<JsonObject>().mapNotNull { row ->
-            val title = row.word("recording_name") ?: return@mapNotNull null
+    suspend fun recordings(mbid: String, name: String): List<ChartEntry>? {
+        // The artist-wide popularity endpoint requires authorization. Get
+        // recording IDs from MusicBrainz, then request their public counts.
+        val recordings = linkedMapOf<String, String>()
+        for (offset in 0 until 300 step 100) {
+            val page = get("https://musicbrainz.org/ws/2/recording?artist=$mbid&limit=100&offset=$offset&fmt=json",
+                musicBrainzPace) as? JsonObject ?: return null
+            val rows = page["recordings"] as? JsonArray ?: return null
+            for (row in rows.filterIsInstance<JsonObject>()) {
+                val id = row.word("id").artistMbid() ?: continue
+                val title = row.word("title") ?: continue
+                recordings[id] = title
+            }
+            if (rows.size < 100 || offset + rows.size >= (page.word("recording-count")?.toIntOrNull() ?: Int.MAX_VALUE)) break
+        }
+        if (recordings.isEmpty()) return emptyList()
+        val body = JsonObject(mapOf("recording_mbids" to JsonArray(recordings.keys.map(::JsonPrimitive))))
+        val counts = get("https://api.listenbrainz.org/1/popularity/recording", listenPace, body) as? JsonArray ?: return null
+        return counts.filterIsInstance<JsonObject>().mapNotNull { row ->
             val recording = row.word("recording_mbid").artistMbid() ?: return@mapNotNull null
-            ChartEntry(title, row.word("artist_name").orEmpty(), row.word("total_listen_count")?.toLongOrNull() ?: 0,
-                "https://musicbrainz.org/recording/$recording", recording, row.ids().ifEmpty { listOf(mbid) }, row.word("release_mbid"))
-        }.distinctBy { it.mbid }.take(10)
+            val title = recordings[recording] ?: return@mapNotNull null
+            val plays = row.word("total_listen_count")?.toLongOrNull()?.takeIf { it > 0 } ?: return@mapNotNull null
+            ChartEntry(title, name, plays, "https://musicbrainz.org/recording/$recording", recording, listOf(mbid))
+        }.sortedByDescending { it.plays }.take(10)
     }
 
     suspend fun metadata(mbid: String): ArtistMetadata? {

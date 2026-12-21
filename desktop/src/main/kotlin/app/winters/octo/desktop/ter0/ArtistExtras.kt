@@ -92,12 +92,32 @@ fun ArtistLinks(app: AppState, links: List<Pair<String, String>>) {
     }
 }
 
-// A "Fans also like" card: an artist in the library opens their page; one
-// that isn't (Navidrome sends them with no albums here) is dimmed and opens
-// on Last.fm, so the cards say plainly which ones you have.
+internal fun fanRecommendations(artist: Artist, similar: List<Artist>, local: List<Artist>): List<Pair<Artist, Boolean>> {
+    val byId = local.associateBy { it.id }
+    val byMbid = local.filter { it.musicBrainzId.artistMbid() != null }.groupBy { it.musicBrainzId.artistMbid() }
+    val byName = local.groupBy { chartKey(it.name) }
+    return similar.mapNotNull { suggestion ->
+        val mbid = suggestion.musicBrainzId.artistMbid()
+        val match = byId[suggestion.id] ?: mbid?.let { byMbid[it]?.singleOrNull() }
+            ?: byName[chartKey(suggestion.name)]?.singleOrNull()?.takeIf {
+                val localMbid = it.musicBrainzId.artistMbid()
+                mbid == null || localMbid == null || mbid == localMbid
+            }
+        val resolved = match ?: suggestion
+        val resolvedMbid = resolved.musicBrainzId.artistMbid()
+        val ownMbid = artist.musicBrainzId.artistMbid()
+        val self = resolved.id == artist.id || (ownMbid != null && ownMbid == resolvedMbid) ||
+            (chartKey(resolved.name) == chartKey(artist.name) && (resolvedMbid == null || ownMbid == null))
+        if (self) null else resolved to (match != null)
+    }.distinctBy { (artist, inside) ->
+        if (inside) "local:" + artist.id else artist.musicBrainzId.artistMbid() ?: chartKey(artist.name)
+    }
+}
+
+// A matching library artist opens their local page. Outside artists open on Last.fm.
 @Composable
-fun FanCard(app: AppState, artist: Artist, known: Set<String>) {
-    if (artist.id.isNotBlank() && artist.id in known) return ArtistCard(app, artist)
+fun FanCard(app: AppState, artist: Artist, inLibrary: Boolean) {
+    if (inLibrary) return ArtistCard(app, artist)
     val q = URLEncoder.encode(artist.name, Charsets.UTF_8)
     Box(Modifier.alpha(0.45f)) {
         MediaCard(artist.name, "Not in your library", artist.coverArt, onOpen = { app.openUrl("https://www.last.fm/music/$q") }, round = true)

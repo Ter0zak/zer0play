@@ -216,6 +216,20 @@ class OneThreeTest {
     }
 
     @Test
+    fun fanRecommendationsResolveLocalArtistsAndRemoveDuplicatesAndSelf() {
+        val eunha = Artist("local-eunha", "Eunha")
+        val umji = Artist("local-umji", "Umji")
+        val suggestions = listOf(
+            Artist("remote-eunha", "Eunha"),
+            Artist("remote-umji", "Umji"),
+            Artist("duplicate-umji", "UMJI"),
+            Artist("remote-dowoon", "Dowoon"),
+        )
+        assertEquals(listOf(umji to true, suggestions.last() to false),
+            fanRecommendations(eunha, suggestions, listOf(eunha, umji)))
+    }
+
+    @Test
     fun refreshReusesAllTimeHistoryAndCountsOnlyNewListens() = runBlocking {
         MockWebServer().use { server ->
             server.start()
@@ -235,12 +249,12 @@ class OneThreeTest {
             server.payload(""""count":2""")
             assertEquals(2L, refresh().plays)
             assertEquals(6, server.requestCount)
-            missingCharts(3)
+            server.payload(""""count":3""")
             server.payload(""""listens":[${listen(300)},${listen(200)}]""")
             assertEquals(3L, refresh().topSongs.single().plays)
-            repeat(10) { server.takeRequest() }
+            repeat(7) { server.takeRequest() }
             assertEquals("2", server.takeRequest().url.queryParameter("count"))
-            missingCharts(1)
+            server.payload(""""count":1""")
             server.payload(""""listens":[${listen(100)}]""")
             assertEquals(1L, refresh().topSongs.single().plays)
         }
@@ -261,13 +275,13 @@ class OneThreeTest {
             server.payload(""""listens":[${(1001 downTo 2).joinToString(",") { listen(it) }}]""")
             server.enqueue(MockResponse.Builder().code(503).build())
             assertTrue(reader.review(index, null, history = history).chartsPending)
-            charts()
+            server.payload(""""count":1001""")
             server.payload(""""listens":[${listen(1)}]""")
             val progress = mutableListOf<Long>()
             val view = reader.review(index, null, history = history) { done, _ -> progress.add(done) }
             assertEquals(listOf(1000L, 1001L), progress)
             assertEquals(1001L, view.topSongs.single().plays)
-            repeat(10) { server.takeRequest() }
+            repeat(7) { server.takeRequest() }
             assertEquals("2", server.takeRequest().url.queryParameter("max_ts"))
         }
     }

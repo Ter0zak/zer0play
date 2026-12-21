@@ -106,23 +106,36 @@ internal class ListenBrainz(
                     if (plays > 0 && saved?.expected == plays && saved.totals.count == plays) {
                         return@withContext saved.totals.view(limit)
                     }
-                    if (plays == 0L) history.allTimeBrainz = null
-                }
-                val artists = top("artists")
-                val albums = top("releases")
-                val songs = top("recordings")
-                val charts = chartView(artists.list("artists").mapNotNull { chartRow(it, "artist") },
-                    albums.list("releases").mapNotNull { chartRow(it, "release") },
-                    songs.list("recordings").mapNotNull { chartRow(it, "recording") }, plays,
-                    songs.word("total_recording_count")?.toLongOrNull(), artists.word("total_artist_count")?.toLongOrNull(), index, limit)
-                if (plays == 0L || (charts.topArtists.isNotEmpty() && charts.topAlbums.isNotEmpty() && charts.topSongs.isNotEmpty())) {
-                    return@withContext charts
-                }
-                history.allTimeLock.withLock {
+                    if (plays == 0L) {
+                        history.allTimeBrainz = null
+                        history.allTimeChartsMissingUntil = Instant.EPOCH
+                        return@withContext chartView(emptyList(), emptyList(), emptyList(), 0, 0, 0, index, limit)
+                    }
+                    val charts = if (Instant.now() < history.allTimeChartsMissingUntil) {
+                        chartView(emptyList(), emptyList(), emptyList(), plays, null, null, index, limit)
+                    } else {
+                        val artists = top("artists")
+                        val albums = top("releases")
+                        val songs = top("recordings")
+                        chartView(artists.list("artists").mapNotNull { chartRow(it, "artist") },
+                            albums.list("releases").mapNotNull { chartRow(it, "release") },
+                            songs.list("recordings").mapNotNull { chartRow(it, "recording") }, plays,
+                            songs.word("total_recording_count")?.toLongOrNull(), artists.word("total_artist_count")?.toLongOrNull(), index, limit)
+                            .also {
+                                if (artists.isEmpty() && albums.isEmpty() && songs.isEmpty()) {
+                                    history.allTimeChartsMissingUntil = Instant.now().plusSeconds(300)
+                                }
+                            }
+                    }
+                    if (charts.topArtists.isNotEmpty() && charts.topAlbums.isNotEmpty() && charts.topSongs.isNotEmpty()) {
+                        return@withContext charts
+                    }
                     try {
                         historyReview(index, zone, limit, history, charts, onProgress)
                     } catch (_: IOException) {
-                        charts.copy(chartsPending = true)
+                        if (saved != null && saved.totals.count > 0 && charts.topSongs.isEmpty()) {
+                            saved.totals.view(limit).copy(plays = plays, heardMs = charts.heardMs, chartsPending = true)
+                        } else charts.copy(chartsPending = true)
                     }
                 }
             } else {

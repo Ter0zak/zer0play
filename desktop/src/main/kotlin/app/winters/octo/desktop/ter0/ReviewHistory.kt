@@ -1,5 +1,6 @@
 package app.winters.octo.desktop.ter0
 
+import java.time.Instant
 import java.time.LocalDate
 import kotlinx.coroutines.sync.Mutex
 
@@ -8,6 +9,7 @@ import kotlinx.coroutines.sync.Mutex
 internal class ReviewHistory {
     val lastFm = HistoryDays<Long>()
     val allTimeLock = Mutex()
+    var allTimeChartsMissingUntil = Instant.EPOCH
     var allTimeBrainz: AllTimeHistory? = null
     val brainz = HistoryDays<List<ListenCredit>>(maxWeight = 40_000) { it.size }
 }

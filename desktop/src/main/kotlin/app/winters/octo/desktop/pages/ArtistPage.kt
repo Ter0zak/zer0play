@@ -1,6 +1,7 @@
 package app.winters.octo.desktop.pages
 
 import app.winters.octo.desktop.ter0.FanCard
+import app.winters.octo.desktop.ter0.fanRecommendations
 import app.winters.octo.desktop.ter0.AlbumDates
 import app.winters.octo.desktop.ter0.ArtistCommunity
 import app.winters.octo.desktop.ter0.ArtistMetadata
@@ -270,13 +271,18 @@ private fun ArtistBody(app: AppState, visit: Visit, id: String, fallbackName: St
     val choice = Ter0Settings.popularMix
     val mix = if (!communityEnabled && choice == PopularMix.ListenBrainz) PopularMix.Mixed else choice
     val communitySelected = mix == PopularMix.ListenBrainz
+    var rankingFailed by remember(mbid, communityEnabled) { mutableStateOf(false) }
     var community by remember(mbid, communityEnabled) { mutableStateOf<List<ChartEntry>?>(null) }
     var metadata by remember(mbid, communityEnabled) { mutableStateOf<ArtistMetadata?>(null) }
     LaunchedEffect(mbid, communityEnabled) {
         if (communityEnabled && mbid != null) metadata = ArtistCommunity.metadata(mbid)
     }
     LaunchedEffect(mbid, communitySelected) {
-        if (communitySelected && mbid != null && community == null) community = ArtistCommunity.recordings(mbid)
+        if (communitySelected && mbid != null && community == null) {
+            rankingFailed = false
+            community = ArtistCommunity.recordings(mbid, name)
+            rankingFailed = community == null
+        }
     }
     val communityRows by produceState(emptyList<Pair<ChartEntry, Song?>>(), community, index) {
         value = withContext(Dispatchers.Default) {
@@ -290,6 +296,25 @@ private fun ArtistBody(app: AppState, visit: Visit, id: String, fallbackName: St
         else -> top
     }
     val aboutAtFoot = Brand.ARTIST_EXTRAS
+    val similar by produceState(emptyList<Pair<Artist, Boolean>>(), index, extras.similar, id, name, mbid) {
+        value = withContext(Dispatchers.Default) {
+            if (!Brand.ARTIST_EXTRAS) return@withContext extras.similar.map { it to true }
+            val local = index?.artists.orEmpty().associateByTo(linkedMapOf()) { it.id }
+            if (extras.similar.isNotEmpty()) {
+                index?.songs?.forEach { song ->
+                    val performer = song.artist
+                    val performerId = song.artistId
+                    if (!performer.isNullOrBlank() && !performerId.isNullOrBlank()) {
+                        local.putIfAbsent(performerId, Artist(performerId, performer))
+                    }
+                    song.artists.forEach { ref ->
+                        if (ref.id.isNotBlank() && ref.name.isNotBlank()) local.putIfAbsent(ref.id, Artist(ref.id, ref.name))
+                    }
+                }
+            }
+            fanRecommendations(Artist(id, name, musicBrainzId = mbid), extras.similar, local.values.toList())
+        }
+    }
     val similarTitle = if (Brand.ARTIST_EXTRAS) "Fans also like" else "Similar artists"
     // ter0music: room for 8 before "Show all".
     val topShown = if (Brand.ARTIST_EXTRAS) 8 else TOP_SHOWN
@@ -406,7 +431,7 @@ private fun ArtistBody(app: AppState, visit: Visit, id: String, fallbackName: St
                                 // The shelves found online share one link, to the first of them.
                                 groups.filterNot { it.outside }.forEach { shelf -> add(shelf.title to { jump("group-${shelf.key}") }) }
                                 groups.firstOrNull { it.outside }?.let { first -> add("Not in your library" to { jump("group-${first.key}") }) }
-                                if (extras.similar.isNotEmpty()) add(similarTitle to { jump("similar-title") })
+                                if (similar.isNotEmpty()) add(similarTitle to { jump("similar-title") })
                                 if (aboutAtFoot && (extras.about != null || metadata != null)) add("About" to { jump("about-title") })
                                 if (hasAllSongs) add("All songs" to { jump("all-title") })
                             },
@@ -473,6 +498,7 @@ private fun ArtistBody(app: AppState, visit: Visit, id: String, fallbackName: St
                         communitySelected -> {
                             val message = when {
                                 mbid == null -> "This artist has no MusicBrainz ID in the library."
+                                rankingFailed -> "Couldn’t load ListenBrainz rankings. Switch tabs and try again."
                                 community == null -> "Reading ListenBrainz community rankings…"
                                 shownCommunity.isEmpty() && settings.libraryOnly && !community.isNullOrEmpty() ->
                                     "None of these ListenBrainz recordings matched your library."
@@ -528,20 +554,21 @@ private fun ArtistBody(app: AppState, visit: Visit, id: String, fallbackName: St
                 val shown = if (playlistsAll) featuringPlaylists else featuringPlaylists.take(columns)
                 page.cards("featuring-playlists", shown, columns) { PlaylistCard(app, it) }
             }
-            if (extras.similar.isNotEmpty()) {
+            if (similar.isNotEmpty()) {
                 page.item("similar-title") {
                     GroupTitle(
                         similarTitle,
                         action = when {
-                            extras.similar.size <= artistColumns -> null
+                            similar.size <= artistColumns -> null
                             similarAll -> "Show fewer"
-                            else -> "Show all ${extras.similar.size}"
+                            else -> "Show all ${similar.size}"
                         },
                     ) { similarAll = !similarAll }
                 }
                 // ter0music: the ones not in the library dimmed (ter0/ArtistExtras.kt).
-                val knownArtists = index?.artists?.mapTo(HashSet()) { it.id }.orEmpty()
-                page.cards("similar", if (similarAll) extras.similar else extras.similar.take(artistColumns), artistColumns) { if (Brand.ARTIST_EXTRAS) FanCard(app, it, knownArtists) else ArtistCard(app, it) }
+                page.cards("similar", if (similarAll) similar else similar.take(artistColumns), artistColumns) { (artist, inLibrary) ->
+                    if (Brand.ARTIST_EXTRAS) FanCard(app, artist, inLibrary) else ArtistCard(app, artist)
+                }
             }
             val aboutText = extras.about
             val details = metadata
