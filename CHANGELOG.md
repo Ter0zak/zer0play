@@ -3,6 +3,22 @@
 The version shows in Settings > About. The middle number goes up for new
 features, the last one for fixes.
 
+## 1.5.9
+
+- Artist pages and Play/Shuffle now include featured and compilation track
+  credits alongside owned albums, sort albums by full release date, and match
+  local library artists in "Fans also like" without duplicates or self-matches.
+- Artist headers now support changing or resetting the artist picture on
+  Navidrome from the hover button or right-click menu.
+- Added an opt-in **Artist community data** toggle under Settings → Listening →
+  ListenBrainz (read only) for ListenBrainz community rankings (with ranks,
+  listen counts and retry) and MusicBrainz artist details.
+- Improved ListenBrainz chart matching across release groups, promotional,
+  deluxe and remastered titles, language versions and alternate recording
+  credits, while avoiding redundant empty All-time chart lookups.
+- Added a **Retry all downloads** action in Settings → Offline when downloads
+  fail.
+
 ## 1.5.8
 
 - ListenBrainz All time reuses completed counts, adds new listens and
