@@ -17,6 +17,12 @@ import app.winters.octo.ambient.PageArtwork
 import app.winters.octo.discovery.Discovery
 import app.winters.octo.discovery.OnlineArtistPage
 import app.winters.octo.ui.artist.ArtistGrid
+import app.winters.octo.ui.artist.ArtistScreen
+import app.winters.octo.ui.common.PlayShuffleButtons
+import app.winters.octo.ui.common.SectionTitle
+import app.winters.octo.ui.common.SongRow
+import app.winters.octo.ui.common.songs
+import app.winters.octo.playback.PlaybackConnection
 import app.winters.octo.ui.artist.ArtistHeader
 import app.winters.octo.ui.common.AlbumCard
 import app.winters.octo.ui.common.BackButton
@@ -39,6 +45,7 @@ import kotlinx.coroutines.launch
 class OnlineArtistViewModel @AssistedInject constructor(
     @Assisted private val id: String,
     private val discovery: Discovery,
+    private val playback: PlaybackConnection,
 ) : ViewModel() {
     private val _page = MutableStateFlow<LoadState<OnlineArtistPage>>(LoadState.Loading)
     val page: StateFlow<LoadState<OnlineArtistPage>> = _page.asStateFlow()
@@ -49,7 +56,11 @@ class OnlineArtistViewModel @AssistedInject constructor(
 
     fun reload() {
         _page.value = LoadState.Loading
-        viewModelScope.launch { _page.value = loadOnline { discovery.artist(id) } }
+        viewModelScope.launch { _page.value = loadOnline { discovery.artist(id, resolveLocal = true) } }
+    }
+
+    fun play(found: OnlineArtistPage, index: Int = 0, shuffle: Boolean = false) {
+        playback.playTracks(found.credited.map { it.id }, index, shuffle, found.artist.name)
     }
 
     @AssistedFactory
@@ -68,13 +79,31 @@ fun OnlineArtistScreen(
 ) {
     val page by vm.page.collectAsStateWithLifecycle()
 
+    val localId = (page as? LoadState.Ready)?.data?.localArtistId
+    if (localId != null) {
+        ArtistScreen(localId, onOpen, onBack)
+        return
+    }
+
     Box(Modifier.fillMaxSize()) {
         LoadStateContent(page, onRetry = vm::reload) { found ->
             PageArtwork(OnlineArtistRoute(id), found.artist.artwork)
             ArtistGrid {
                 item(key = "header", span = { GridItemSpan(maxLineSpan) }) {
-                    // The picture stays clean; the line under the name says it.
-                    ArtistHeader(found.artist.artwork, found.artist.name, factsLine(listOf(albums(found.albums.size), NotInLibraryText)))
+                    val tracks = found.credited
+                    ArtistHeader(
+                        found.artist.artwork, found.artist.name,
+                        factsLine(listOf(albums(found.albums.size), if (tracks.isEmpty()) NotInLibraryText else songs(tracks.size))),
+                        actions = if (tracks.isEmpty()) null else ({
+                            PlayShuffleButtons({ vm.play(found) }, { vm.play(found, shuffle = true) })
+                        }),
+                    )
+                }
+                if (found.credited.isNotEmpty()) {
+                    item(key = "songs", span = { GridItemSpan(maxLineSpan) }) { SectionTitle("Songs") }
+                    items(found.credited.size, key = { "song:${found.credited[it].id}" }, span = { GridItemSpan(maxLineSpan) }) { index ->
+                        SongRow(found.credited[index], subtitle = { it.album }) { vm.play(found, index) }
+                    }
                 }
                 items(found.albums, key = { it.id }) { album ->
                     AlbumCard(album, onClick = { onOpen(OnlineAlbumRoute(album.id)) }, width = null)

@@ -238,10 +238,10 @@ class ArtistExtrasSource @Inject constructor(
         val others = info.similarArtist.filter { it.id.isNotEmpty() && it.id != artist.id }
         if (others.isEmpty()) return emptyList()
         val library = catalog.artistsWithKeys(others.map { searchKey(it.name) }.distinct())
-        val byId = catalog.artistsWithIds(others.map { it.id }.distinct()).associateBy { it.id }
+        val byId = catalog.artistsWithIds(others.flatMap { listOf(it.id, "$sourceId:${it.id}") }.distinct()).associateBy { it.id }
         val byName = library.groupBy { matchKey(it.name) }
         return others.mapNotNull { other ->
-            val known = byId[other.id] ?: byName[matchKey(other.name)]?.singleOrNull()
+            val known = byId["$sourceId:${other.id}"] ?: byId[other.id] ?: byName[matchKey(other.name)]?.singleOrNull()
             if (known?.id == artist.id || (known == null && SongIdentity.sameArtistName(other.name, artist.name))) {
                 return@mapNotNull null
             }

@@ -280,7 +280,8 @@ internal class CatalogMerger(
             val later = base.sourceId != firstSource
             val albumCount = placed.albumsByArtist[base.id] ?: 0
             val songCount = placed.artistSongs[base.id] ?: 0
-            if (later && albumCount == 0 && songCount == 0) continue
+            val credited = albumCount == 0 && base.albumCount == 0 && base.songCount > 0
+            if (later && albumCount == 0 && songCount == 0 && !credited) continue
             batch += ArtistNextEntity(
                 ArtistEntity(
                     id = base.id,
@@ -289,7 +290,7 @@ internal class CatalogMerger(
                     searchKey = base.searchKey,
                     sortKey = base.sortKey,
                     albumCount = if (several || later) albumCount else base.albumCount,
-                    songCount = if (several || later) songCount else base.songCount,
+                    songCount = if (credited) maxOf(songCount, base.songCount) else if (several || later) songCount else base.songCount,
                     artwork = base.artwork,
                 ),
             )

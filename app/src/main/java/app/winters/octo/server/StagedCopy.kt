@@ -375,6 +375,7 @@ class StagedCopy @Inject constructor(
             val ordered = inAlbumOrder(inAlbum)
             val album = serverAlbumRow(sourceId, record, ordered.first().coverArt).copy(seq = order)
             val tracks = ordered.mapIndexed { index, song ->
+                built.credit(song, album, sourceId)
                 serverTrackRow(sourceId, song, album, record, index, artistMusicIds).withKeys()
             }
             if (batch.tracks.size + tracks.size > GIANT_ALBUM) written()
@@ -516,7 +517,11 @@ class StagedCopy @Inject constructor(
         while (page.isNotEmpty()) {
             val byId = dao.syncSongsByIds(page.map { it.songId }).associate { it.songId to LibraryJson.decodeSong(it.json) }
             val tracks = songPlaces.placeSongs(
-                page.map { row -> serverTrackRow(sourceId, byId.getValue(row.songId), album, record, index++, artistMusicIds).withKeys() },
+                page.map { row ->
+                    val song = byId.getValue(row.songId)
+                    built.credit(song, album, sourceId)
+                    serverTrackRow(sourceId, song, album, record, index++, artistMusicIds).withKeys()
+                },
             )
             db.withTransaction {
                 dao.insertStageTracks(tracks.map(::StageTrackEntity))
@@ -551,7 +556,7 @@ class StagedCopy @Inject constructor(
         }
     }
 
-    // The album artists, in the order of each one's first album.
+    // Album artists and performers credited on individual songs.
     private suspend fun writeArtists(sourceId: String, listedArtists: Map<String, Artist>, built: Built) {
         val ordered = built.byArtist.values.sortedBy { it.firstSeq }
         val places = places(sourceId, "source_artist", STAGE_ARTIST_TO_COME)
@@ -724,6 +729,21 @@ class StagedCopy @Inject constructor(
         var artists = 0
         var unlisted = 0L
         val byArtist = HashMap<String, ArtistTally>()
+
+        fun credit(song: Song, album: SourceAlbumEntity, sourceId: String) {
+            val credits = song.artists + listOfNotNull(song.artistId?.let { id ->
+                song.artist?.let { app.winters.octo.subsonic.ArtistRef(id, it) }
+            })
+            for (credit in credits.distinctBy { it.id }) {
+                if (credit.id.isBlank() || credit.name.isBlank()) continue
+                val id = "$sourceId:${credit.id}"
+                if (id == album.artistId) continue
+                val tally = byArtist.getOrPut(id) {
+                    ArtistTally(id, album.seq, credit.name, 0, album.seq, null)
+                }
+                tally.songs++
+            }
+        }
 
         fun album(album: SourceAlbumEntity, songs: Int) {
             albums++

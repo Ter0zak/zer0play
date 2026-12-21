@@ -137,7 +137,10 @@ data class ServerLists(
     val groups: List<Pair<OctoListGroup, List<Station>>> = emptyList(),
 )
 
-class OnlineArtistPage(val artist: OnlineArtist, val albums: List<OnlineAlbum>)
+class OnlineArtistPage(
+    val artist: OnlineArtist, val albums: List<OnlineAlbum>,
+    val localArtistId: String? = null, val credited: List<TrackEntity> = emptyList(),
+)
 
 // An album as the server lists it, shown as one found online. How many of
 // its songs the library holds counts only for an album outside the library.
@@ -340,12 +343,21 @@ class Discovery @Inject constructor(
         return outsideAlbumSongs(sent, resolved)
     }
 
-    suspend fun artist(id: String): OnlineArtistPage? {
+    suspend fun artist(id: String, resolveLocal: Boolean = false): OnlineArtistPage? {
         val (client, sourceId) = server() ?: return null
         val artist = client.artist(id)
+        val scopedId = "$sourceId:${artist.id}"
+        val localId = if (resolveLocal) {
+            catalog.artistsWithIds(listOf(scopedId)).firstOrNull()?.id
+                ?: catalog.artistsWithKeys(listOf(searchKey(artist.name)))
+                    .singleOrNull { matchKey(it.name) == matchKey(artist.name) }?.id
+        } else null
+        val credited = if (resolveLocal && localId == null && artist.name.isNotBlank()) {
+            catalog.creditedServerTracks(sourceId, scopedId, artist.name)
+        } else emptyList()
         return OnlineArtistPage(
             OnlineArtist(artist.id, artist.name, artist.albumCount, onlineArtwork(sourceId, artist.coverArt)),
-            artist.album.map { it.toOnline(sourceId) },
+            artist.album.map { it.toOnline(sourceId) }, localId, credited,
         )
     }
 
