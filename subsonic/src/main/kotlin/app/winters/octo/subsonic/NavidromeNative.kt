@@ -44,21 +44,30 @@ enum class PictureChange { Done, Refused, Failed }
 
 // Uploads `bytes` (a JPEG, PNG, WebP or GIF) as the playlist's own picture,
 // as Navidrome's web page does: POST /api/playlist/{id}/image, field "image".
-suspend fun SubsonicClient.setPlaylistPicture(id: String, bytes: ByteArray, fileName: String): PictureChange = pictureCall(id) { url ->
-    val body = MultipartBody.Builder()
-        .setType(MultipartBody.FORM)
-        .addFormDataPart("image", fileName, bytes.toRequestBody("application/octet-stream".toMediaType()))
-        .build()
-    Request.Builder().url(url).post(body)
-}
+suspend fun SubsonicClient.setPlaylistPicture(id: String, bytes: ByteArray, fileName: String): PictureChange = setPicture("playlist", id, bytes, fileName)
+
+suspend fun SubsonicClient.setArtistPicture(id: String, bytes: ByteArray, fileName: String): PictureChange =
+    setPicture("artist", id, bytes, fileName)
+
+private suspend fun SubsonicClient.setPicture(entity: String, id: String, bytes: ByteArray, fileName: String): PictureChange =
+    pictureCall(entity, id) { url ->
+        val body = MultipartBody.Builder()
+            .setType(MultipartBody.FORM)
+            .addFormDataPart("image", fileName, bytes.toRequestBody("application/octet-stream".toMediaType()))
+            .build()
+        Request.Builder().url(url).post(body)
+    }
 
 // Takes the playlist's own picture away: Navidrome's made one shows again.
-suspend fun SubsonicClient.removePlaylistPicture(id: String): PictureChange = pictureCall(id) { url -> Request.Builder().url(url).delete() }
+suspend fun SubsonicClient.removePlaylistPicture(id: String): PictureChange = pictureCall("playlist", id) { url -> Request.Builder().url(url).delete() }
 
-private suspend fun SubsonicClient.pictureCall(id: String, request: (okhttp3.HttpUrl) -> Request.Builder): PictureChange = withContext(Dispatchers.IO) {
+suspend fun SubsonicClient.removeArtistPicture(id: String): PictureChange =
+    pictureCall("artist", id) { url -> Request.Builder().url(url).delete() }
+
+private suspend fun SubsonicClient.pictureCall(entity: String, id: String, request: (okhttp3.HttpUrl) -> Request.Builder): PictureChange = withContext(Dispatchers.IO) {
     runCatching {
         val token = nativeToken() ?: return@runCatching PictureChange.Failed
-        val url = baseUrl.newBuilder().addPathSegments("api/playlist").addPathSegment(id).addPathSegment("image").build()
+        val url = baseUrl.newBuilder().addPathSegment("api").addPathSegment(entity).addPathSegment(id).addPathSegment("image").build()
         ter0Http.newCall(request(url).header("x-nd-authorization", "Bearer $token").build()).execute().use { response ->
             when {
                 response.isSuccessful -> PictureChange.Done
@@ -67,7 +76,7 @@ private suspend fun SubsonicClient.pictureCall(id: String, request: (okhttp3.Htt
             }
         }
     }.getOrElse {
-        System.err.println("ter0music: the playlist's picture not changed (${it.javaClass.simpleName})")
+        System.err.println("ter0music: artwork not changed (${it.javaClass.simpleName})")
         PictureChange.Failed
     }
 }

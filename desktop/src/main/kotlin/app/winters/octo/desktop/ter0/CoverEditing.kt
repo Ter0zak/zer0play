@@ -6,6 +6,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.CircleShape
@@ -37,8 +38,14 @@ import app.winters.octo.desktop.system.FileRequest
 import app.winters.octo.desktop.ui.LocalPointer
 import app.winters.octo.desktop.ui.onRightClick
 import app.winters.octo.subsonic.PictureChange
+import app.winters.octo.subsonic.SubsonicException
 import app.winters.octo.subsonic.removePlaylistPicture
 import app.winters.octo.subsonic.setPlaylistPicture
+import app.winters.octo.subsonic.setArtistPicture
+import app.winters.octo.subsonic.removeArtistPicture
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
@@ -90,6 +97,72 @@ fun EditableCover(app: AppState, playlistId: String, editable: Boolean, modifier
             Row(Modifier.align(Alignment.BottomEnd).padding(Space.S), horizontalArrangement = Arrangement.spacedBy(Space.Xs)) {
                 CoverButton(PictureIcon, "Choose a picture", choose)
                 if (own) CoverButton(OctoIcons.Delete, "Use the made cover", clear)
+            }
+        }
+    }
+}
+
+@Composable
+internal fun EditableArtistPicture(
+    app: AppState,
+    artistId: String,
+    modifier: Modifier,
+    onPictureChanged: suspend () -> Unit,
+    menu: @Composable ColumnScope.(close: () -> Unit) -> Unit,
+    picture: @Composable (Modifier) -> Unit,
+) {
+    val hover = remember { MutableInteractionSource() }
+    val hovered by hover.collectIsHoveredAsState()
+    val scope = rememberCoroutineScope()
+    val pointer = LocalPointer.current
+    var busy by remember(artistId) { mutableStateOf(false) }
+    fun change(remove: Boolean) {
+        if (busy) return
+        val connection = app.connection ?: return
+        busy = true
+        scope.launch {
+            try {
+                val outcome = if (remove) connection.client.removeArtistPicture(artistId) else {
+                    val file = DesktopServices.files.choose(FileRequest("Choose the artist’s picture", extensions = PictureTypes))
+                        ?: return@launch
+                    val maxSize = 10 * 1024 * 1024
+                    if (file.extension.lowercase() !in PictureTypes || file.length() !in 1L..maxSize.toLong()) {
+                        app.notice = "Choose a JPEG, PNG, WebP or GIF up to 10 MB."
+                        return@launch
+                    }
+                    val bytes = withContext(Dispatchers.IO) { file.inputStream().use { it.readNBytes(maxSize + 1) } }
+                    if (bytes.isEmpty() || bytes.size > maxSize) {
+                        app.notice = "Choose a picture up to 10 MB."
+                        return@launch
+                    }
+                    connection.client.setArtistPicture(artistId, bytes, file.name)
+                }
+                if (app.connection !== connection) return@launch
+                when (outcome) {
+                    PictureChange.Done -> onPictureChanged()
+                    PictureChange.Refused -> app.notice = "Navidrome denied the change. Check artwork upload permissions."
+                    PictureChange.Failed -> app.notice = "Couldn’t change the artist picture on Navidrome."
+                }
+            } catch (_: SubsonicException) {
+                app.notice = "Picture updated. Reopen the artist page to refresh it."
+            } catch (_: IOException) {
+                app.notice = "Couldn’t read the picture or refresh it from Navidrome."
+            } finally {
+                busy = false
+            }
+        }
+    }
+    Box(modifier.hoverable(hover).onRightClick {
+        app.popups.showAt(pointer.point) { close ->
+            MenuRow("Choose a picture…", { close(); change(false) }, PictureIcon, enabled = !busy)
+            MenuRow("Use default picture", { close(); change(true) }, OctoIcons.Delete, enabled = !busy)
+            menu(close)
+        }
+    }) {
+        picture(Modifier.matchParentSize())
+        if (hovered && !busy) {
+            Box(Modifier.align(Alignment.BottomEnd).padding(Space.S)) {
+                CoverButton(PictureIcon, "Choose the artist’s picture") { change(false) }
             }
         }
     }

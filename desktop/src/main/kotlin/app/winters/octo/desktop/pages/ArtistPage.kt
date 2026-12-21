@@ -1,6 +1,7 @@
 package app.winters.octo.desktop.pages
 
 import app.winters.octo.desktop.ter0.FanCard
+import app.winters.octo.desktop.ter0.EditableArtistPicture
 import app.winters.octo.desktop.ter0.fanRecommendations
 import app.winters.octo.desktop.ter0.AlbumDates
 import app.winters.octo.desktop.ter0.ArtistCommunity
@@ -172,6 +173,11 @@ private object ArtistExtrasCache {
 
     @Synchronized
     fun get(serverKey: String, artistId: String): ArtistExtras? = entries[serverKey to artistId]
+
+    @Synchronized
+    fun remove(serverKey: String, artistId: String) {
+        entries.remove(serverKey to artistId)
+    }
 
     @Synchronized
     fun put(serverKey: String, artistId: String, extras: ArtistExtras) {
@@ -401,26 +407,24 @@ private fun ArtistBody(app: AppState, visit: Visit, id: String, fallbackName: St
             val page = PageItems(this, spots)
             val artistStarred = index?.artists?.firstOrNull { it.id == id }?.starred
             page.item("head") {
-                val pointer = LocalPointer.current
+                var coverArt by remember(connection, id, artist.coverArt) { mutableStateOf(artist.coverArt) }
+                var pictureChanged by remember(connection, id) { mutableStateOf(false) }
                 EntityHeader(
                     name,
-                    picture = {
-                        ArtistPicture(
-                            name,
-                            artist.coverArt,
-                            extras.picture,
-                            it.onRightClick {
-                                app.popups.showAt(pointer.point) { close ->
-                                    ArtistMenu(
-                                        app, id, name, artistStarred, close,
-                                        popular = ranked, albumTracks = ownSongs.ifEmpty { original },
-                                        userRating = artist.userRating,
-                                    )
-                                }
-                            },
-                        )
+                    picture = { modifier ->
+                        EditableArtistPicture(app, id, modifier, onPictureChanged = {
+                            val client = connection?.client ?: return@EditableArtistPicture
+                            ArtistExtrasCache.remove(serverKey, id)
+                            coverArt = client.artist(id).coverArt
+                            pictureChanged = true
+                        }, menu = { close ->
+                            ArtistMenu(app, id, name, artistStarred, close,
+                                popular = ranked, albumTracks = ownSongs.ifEmpty { original }, userRating = artist.userRating)
+                        }) { target ->
+                            ArtistPicture(name, coverArt, extras.picture.takeUnless { pictureChanged }, target)
+                        }
                     },
-                    tint = rememberCoverTint(artist.coverArt ?: playAlbums.firstOrNull()?.coverArt),
+                    tint = rememberCoverTint(coverArt ?: playAlbums.firstOrNull()?.coverArt),
                     facts = if (playAlbums.isEmpty() && ownSongs.isNotEmpty()) {
                         listOf(Fact(songsLine(ownSongs.size, ownSongs.sumOf { it.duration })))
                     } else artistFacts(albums, settings.libraryOnly, known),
