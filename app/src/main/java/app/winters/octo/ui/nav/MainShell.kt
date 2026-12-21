@@ -472,16 +472,16 @@ fun MainShell(library: DeviceLibrary, playback: PlaybackConnection, feedback: Fe
                         }
                         PlayerOverlay(
                             backdrop = playerHaze,
-                            onCovers = { playerCovers = it },
+                            onCovers = { covers: Boolean -> playerCovers = covers },
                             artModifier = Modifier,
                             onClose = {
                                 clearReturnToPlayer()
                                 playerOpen = false
                             },
-                            onOpenArtist = { id -> openFromPlayer(ArtistRoute(id)) },
-                            onOpenAlbum = { id -> openFromPlayer(AlbumRoute(id)) },
-                            onOpenPlaylist = { id -> openFromPlayer(PlaylistRoute(id)) },
-                            onOpenMix = { id -> openFromPlayer(MixDetailRoute(id)) },
+                            onOpenArtist = { credit: app.winters.octo.catalog.ArtistCredit -> openFromPlayer(credit.artistRoute()) },
+                            onOpenAlbum = { id: String -> openFromPlayer(AlbumRoute(id)) },
+                            onOpenPlaylist = { id: String -> openFromPlayer(PlaylistRoute(id)) },
+                            onOpenMix = { id: String -> openFromPlayer(MixDetailRoute(id)) },
                         )
                     }
                 }
@@ -531,7 +531,7 @@ private fun pagesFor(stack: NavBackStack<NavKey>, back: () -> Unit = { stack.bac
         entry<AlbumRoute> { AlbumScreen(it.id, open, back) }
         entry<ArtistRoute> { ArtistScreen(it.id, open, back) }
         entry<OnlineAlbumRoute> { OnlineAlbumScreen(it.id, open, back) }
-        entry<OnlineArtistRoute> { OnlineArtistScreen(it.id, open, back) }
+        entry<OnlineArtistRoute> { OnlineArtistScreen(it.id, open, back, creditedName = it.creditedName) }
         entry<ServerListRoute> { ServerListScreen(it, back) }
         entry<AlbumsRoute> { AlbumsScreen(open, tabBack) }
         entry<ArtistsRoute> { ArtistsScreen(open, tabBack) }

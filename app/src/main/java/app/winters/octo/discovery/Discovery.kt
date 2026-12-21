@@ -361,6 +361,18 @@ class Discovery @Inject constructor(
         )
     }
 
+    suspend fun creditedArtist(name: String): OnlineArtistPage? {
+        val (client, sourceId) = server() ?: return null
+        val local = catalog.artistsWithKeys(listOf(searchKey(name)))
+            .singleOrNull { matchKey(it.name) == matchKey(name) }
+        if (local != null) return OnlineArtistPage(OnlineArtist("", local.name, local.albumCount, local.artwork), emptyList(), local.id)
+        val credited = catalog.creditedServerTracks(sourceId, "", name)
+        if (credited.isNotEmpty()) return OnlineArtistPage(OnlineArtist("", name, 0, null), emptyList(), credited = credited)
+        val found = client.search(name, artists = 8, albums = 0, songs = 0).artist
+            .singleOrNull { matchKey(it.name) == matchKey(name) } ?: return null
+        return artist(found.id, resolveLocal = true)
+    }
+
     // Songs from the signed-in server as the app shows them, in the order
     // sent. Nothing when no server is signed in.
     internal suspend fun resolveFromServer(songs: List<Song>): List<TrackEntity> {

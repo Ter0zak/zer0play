@@ -220,7 +220,7 @@ import kotlin.math.abs
 fun AnimatedVisibilityScope.PlayerOverlay(
     artModifier: Modifier,
     onClose: () -> Unit,
-    onOpenArtist: (String) -> Unit,
+    onOpenArtist: (ArtistCredit) -> Unit,
     onOpenAlbum: (String) -> Unit,
     onOpenPlaylist: (String) -> Unit = {},
     onOpenMix: (String) -> Unit = {},
@@ -446,7 +446,7 @@ private fun AnimatedVisibilityScope.PlayerContent(
     model: PlayerViewModel,
     artModifier: Modifier,
     onClose: () -> Unit,
-    onOpenArtist: (String) -> Unit,
+    onOpenArtist: (ArtistCredit) -> Unit,
     onOpenAlbum: (String) -> Unit,
     onOpenPlaylist: (String) -> Unit,
     onOpenMix: (String) -> Unit,
@@ -804,7 +804,7 @@ private fun AnimatedVisibilityScope.Controls(
     now: NowPlaying,
     model: PlayerViewModel,
     onClose: () -> Unit,
-    onOpenArtist: (String) -> Unit,
+    onOpenArtist: (ArtistCredit) -> Unit,
     onOpenQueue: () -> Unit,
     onOpenRadioMix: () -> Unit,
     roomy: Boolean,
@@ -841,7 +841,7 @@ private fun AnimatedVisibilityScope.UprightPlayer(
     header: @Composable () -> Unit,
     artModifier: Modifier,
     onClose: () -> Unit,
-    onOpenArtist: (String) -> Unit,
+    onOpenArtist: (ArtistCredit) -> Unit,
     onOpenQueue: () -> Unit,
     onOpenRadioMix: () -> Unit,
 ) {
@@ -927,7 +927,7 @@ private fun AnimatedVisibilityScope.risesIn(): Modifier {
 // kept the same height whether it has one or not (and for a station), so
 // the player's blocks keep their places from song to song.
 @Composable
-private fun TitleRow(now: NowPlaying, model: PlayerViewModel, onClose: () -> Unit, onOpenArtist: (String) -> Unit, scrolls: Boolean = true) {
+private fun TitleRow(now: NowPlaying, model: PlayerViewModel, onClose: () -> Unit, onOpenArtist: (ArtistCredit) -> Unit, scrolls: Boolean = true) {
     Column(Modifier.fillMaxWidth()) {
         val live = now.live
         val liveModel: LivePlayerViewModel? = if (live != null) hiltViewModel() else null
@@ -938,14 +938,14 @@ private fun TitleRow(now: NowPlaying, model: PlayerViewModel, onClose: () -> Uni
         val titleBaseline = rememberBaselinePx(TitleStyle)
         val density = LocalDensity.current
         val icons = remember(capHeight, density) { TitleIcons(with(density) { capHeight.toDp() }) }
-        val credits by model.artistCredits.collectAsStateWithLifecycle()
+        val trackCredits by model.artistCredits.collectAsStateWithLifecycle()
         CompositionLocalProvider(LocalTitleIcons provides icons) {
             TitleWithButtons(
                 capHeight = capHeight,
                 titleBaseline = titleBaseline,
                 icons = icons,
                 sideMargin = PlayerSideMargin,
-                title = { TitleBlock(now, credits, calm || !scrolls, onOpenArtist, onClose) },
+                title = { TitleBlock(now, trackCredits, calm || !scrolls, onOpenArtist, onClose) },
             ) {
                 if (live != null && liveModel != null) {
                     LiveSongButtons(live, liveModel, calm = calm)
@@ -994,7 +994,7 @@ private fun PlaybackActionRow(now: NowPlaying, model: PlayerViewModel, onQueue: 
 }
 
 @Composable
-private fun NowPlayingRecommendations(now: NowPlaying, onClose: () -> Unit, onArtist: (String) -> Unit) {
+private fun NowPlayingRecommendations(now: NowPlaying, onClose: () -> Unit, onArtist: (ArtistCredit) -> Unit) {
     val trackId = now.trackId ?: return
     val sonic: SonicMixViewModel = hiltViewModel()
     val related by produceState(emptyList<ArtistEntity>(), trackId, now.artistId) {
@@ -1005,7 +1005,7 @@ private fun NowPlayingRecommendations(now: NowPlaying, onClose: () -> Unit, onAr
         Text("Related artists", style = OctoType.section, color = LocalContentColor.current)
         LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             items(related, key = { it.id }) { artist ->
-                ArtistCircle(artist) { onClose(); onArtist(artist.id) }
+                ArtistCircle(artist) { onClose(); onArtist(ArtistCredit(artist.id, artist.name)) }
             }
         }
     }
@@ -1224,7 +1224,7 @@ private const val ArtistLineAlpha = 0.72f
 // either line too long fades out at its end. The name also carries Close
 // player for a screen reader.
 @Composable
-private fun TitleBlock(now: NowPlaying, credits: List<ArtistCredit>, calm: Boolean, onOpenArtist: (String) -> Unit, onClose: () -> Unit) {
+private fun TitleBlock(now: NowPlaying, trackCredits: Pair<String?, List<ArtistCredit>>, calm: Boolean, onOpenArtist: (ArtistCredit) -> Unit, onClose: () -> Unit) {
     AnimatedContent(
         targetState = now,
         contentKey = { it.trackId },
@@ -1243,13 +1243,14 @@ private fun TitleBlock(now: NowPlaying, credits: List<ArtistCredit>, calm: Boole
                 overflow = TextOverflow.Clip,
             )
             val artistColor = LocalContentColor.current.copy(alpha = ArtistLineAlpha)
+            val credits = trackCredits.second.takeIf { trackCredits.first == song.trackId }.orEmpty()
             if (song.starting == null && credits.size > 1) {
-                val annotated = remember(credits, artistColor) {
+                val annotated = remember(credits, artistColor, onOpenArtist) {
                     buildAnnotatedString {
                         val style = SpanStyle(color = artistColor)
                         credits.forEachIndexed { index, credit ->
                             if (index > 0) withStyle(style) { append(", ") }
-                            withLink(LinkAnnotation.Clickable("artist:${credit.id}", TextLinkStyles(style)) { onOpenArtist(credit.id) }) {
+                            withLink(LinkAnnotation.Clickable("artist:${credit.id}", TextLinkStyles(style)) { onOpenArtist(credit) }) {
                                 append(credit.name)
                             }
                         }
@@ -1259,13 +1260,12 @@ private fun TitleBlock(now: NowPlaying, credits: List<ArtistCredit>, calm: Boole
                     annotated,
                     style = OctoType.body,
                     color = artistColor,
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Clip,
-                    modifier = Modifier.raised(ArtistRaise).fadingMarquee(song.trackId, scroll = false),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.raised(ArtistRaise),
                 )
             } else {
-                val targetId = credits.firstOrNull()?.id ?: song.artistId?.takeIf { it.isNotEmpty() }
+                val target = credits.firstOrNull() ?: song.artistId?.takeIf { it.isNotEmpty() }?.let { ArtistCredit(it, song.artist.orEmpty()) }
                 Text(
                     // While a play starts, the words say so in the artist's place.
                     song.starting ?: song.artist.orEmpty(),
@@ -1278,11 +1278,11 @@ private fun TitleBlock(now: NowPlaying, credits: List<ArtistCredit>, calm: Boole
                     overflow = TextOverflow.Clip,
                     // A song found online has no artist in the library to open.
                     modifier = Modifier.raised(ArtistRaise).fadingMarquee(song.trackId, scroll = false).clickable(
-                        enabled = targetId != null,
+                        enabled = target != null,
                         interactionSource = null,
                         indication = null,
                         role = Role.Button,
-                    ) { targetId?.let(onOpenArtist) },
+                    ) { target?.let(onOpenArtist) },
                 )
             }
         }

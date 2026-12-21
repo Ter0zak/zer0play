@@ -256,17 +256,15 @@ class PlayerViewModel @Inject constructor(
 
     fun positionMs() = playback.positionMs()
 
-    val artistCredits: StateFlow<List<ArtistCredit>> = playback.now
+    val artistCredits: StateFlow<Pair<String?, List<ArtistCredit>>> = playback.now
         .map { it.trackId to (it.artistId to it.artist) }
         .distinctUntilChanged()
         .mapLatest { (trackId, fallback) ->
-            val id = trackId ?: return@mapLatest emptyList()
-            if (isFind(id)) return@mapLatest emptyList()
-            withContext(Dispatchers.IO) {
-                resolveTrackArtistCredits(catalog, sourceDao, id, fallback.first, fallback.second)
+            trackId to if (trackId == null || isFind(trackId)) emptyList() else withContext(Dispatchers.IO) {
+                resolveTrackArtistCredits(catalog, sourceDao, trackId, fallback.first, fallback.second)
             }
         }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null to emptyList())
     fun seekTo(positionMs: Long) = playback.seekTo(positionMs)
     fun togglePlayPause() = playback.togglePlayPause()
     fun next() = playback.next()

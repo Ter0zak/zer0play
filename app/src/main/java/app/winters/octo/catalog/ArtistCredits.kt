@@ -1,6 +1,6 @@
 package app.winters.octo.catalog
 
-data class ArtistCredit(val id: String, val name: String)
+data class ArtistCredit(val id: String, val name: String, val byName: Boolean = false)
 
 private val CreditSeparators = Regex("""\s+(?:•|feat\.?|ft\.?|featuring)\s+|\s*[,&]\s+""", RegexOption.IGNORE_CASE)
 
@@ -38,14 +38,17 @@ suspend fun resolveTrackArtistCredits(
         return listOf(ArtistCredit(id, name))
     }
     val keys = names.map { searchKey(it) }.filter { it.isNotEmpty() }.distinct()
-    val byKey = if (keys.isEmpty()) emptyMap() else catalog.artistsWithKeys(keys).associateBy { it.searchKey }
+    val byKey = if (keys.isEmpty()) emptyMap() else catalog.artistsWithKeys(keys).groupBy { it.searchKey }
     val resolved = ArrayList<ArtistCredit>(names.size)
     val seenIds = HashSet<String>()
     for (name in names) {
         val key = searchKey(name)
-        val match = byKey[key]
+        val candidates = byKey[key].orEmpty()
+        val match = candidates.firstOrNull { it.id == fallbackId } ?: candidates.singleOrNull()
         if (match != null && seenIds.add(match.id)) {
             resolved += ArtistCredit(match.id, match.name)
+        } else if (candidates.isEmpty() && copies.isNotEmpty() && seenIds.add("credit:$key")) {
+            resolved += ArtistCredit(name, name, byName = true)
         }
     }
     if (resolved.isEmpty() && !fallbackId.isNullOrBlank() && !fallbackName.isNullOrBlank()) {

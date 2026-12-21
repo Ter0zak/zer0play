@@ -19,7 +19,10 @@ import kotlinx.serialization.Serializable
 
 // An album or artist on the server, not in the library, by the server's id.
 @Serializable data class OnlineAlbumRoute(val id: String) : NavKey
-@Serializable data class OnlineArtistRoute(val id: String) : NavKey
+@Serializable data class OnlineArtistRoute(val id: String, val creditedName: String? = null) : NavKey
+
+internal fun app.winters.octo.catalog.ArtistCredit.artistRoute(): NavKey =
+    if (byName) OnlineArtistRoute(id = "", creditedName = name) else ArtistRoute(id)
 
 // A list the server makes (a station, a Made for you list), by its id, with
 // the name and cover it was shown with. A station (`radio`) keeps going once

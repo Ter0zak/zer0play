@@ -41,6 +41,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import app.winters.octo.desktop.AppState
+import app.winters.octo.desktop.ter0.songArtistLinks
 import app.winters.octo.desktop.artistSongs
 import app.winters.octo.desktop.library.isOutsideSong
 import app.winters.octo.desktop.nav.Page
@@ -124,7 +125,7 @@ import app.winters.octo.ui.upgrade.findHigherQualityQuestion
 import app.winters.octo.versions.StreamVersionWords
 import kotlinx.coroutines.launch
 
-private enum class MenuPage { Main, Playlists, Rate, Move }
+private enum class MenuPage { Main, Playlists, Rate, Move, Artists }
 
 // The menu for songs: one, or everything picked in a table. Its rows and
 // groups come from songMenuActions; `place` says where it was opened, for
@@ -147,6 +148,7 @@ fun ColumnScope.SongMenu(
     var start by remember { mutableStateOf<Playlist?>(null) }
     if (songs.isEmpty()) return
     val one = songs.singleOrNull()
+    val artistLinks = one?.let { songArtistLinks(it, app.library?.index) }.orEmpty()
     val inPlaylist = place as? SongPlace.Playlist
     when (page) {
         MenuPage.Main -> {
@@ -270,7 +272,14 @@ fun ColumnScope.SongMenu(
                             detail = if (songs.size > 1) "${upgradable.size}" else null,
                         )
                         SongAction.GoToAlbum -> MenuRow(label, { one?.albumId?.let { app.navigator.go(Page.Album(it)) }; close() }, OctoIcons.Album, enabled = !one?.albumId.isNullOrEmpty())
-                        SongAction.GoToArtist -> MenuRow(label, { one?.artistId?.let { app.navigator.go(Page.Artist(it, one.artist.orEmpty())) }; close() }, OctoIcons.Artist, enabled = !one?.artistId.isNullOrEmpty())
+                        SongAction.GoToArtist -> MenuRow(
+                            label, {
+                                if (artistLinks.size > 1) page = MenuPage.Artists else artistLinks.singleOrNull()?.let {
+                                    app.navigator.go(Page.Artist(it.id, it.name))
+                                    close()
+                                }
+                            }, OctoIcons.Artist, enabled = artistLinks.isNotEmpty(), more = artistLinks.size > 1,
+                        )
                         SongAction.ShowInFolder -> MenuRow(label, { one?.parent?.let { app.navigator.go(Page.Folder(it, "", focus = one.id)) }; close() }, OctoIcons.Folder)
                         SongAction.Details -> MenuRow(label, { app.showInfo(one); close() }, OctoIcons.Info)
                         SongAction.FixSong -> MenuRow(label, {
@@ -321,6 +330,12 @@ fun ColumnScope.SongMenu(
             page = MenuPage.Main
         }
         MenuPage.Rate -> RateMenu(sharedRating(songs.map(app::ratingOf)), { app.setRating(songs, it); close() }) { page = MenuPage.Main }
+        MenuPage.Artists -> {
+            MenuBack("Go to artist") { page = MenuPage.Main }
+            artistLinks.forEach { artist ->
+                MenuRow(artist.name, { app.navigator.go(Page.Artist(artist.id, artist.name)); close() }, OctoIcons.Artist)
+            }
+        }
         MenuPage.Move -> if (inPlaylist != null) MoveMenu(app, inPlaylist, close) { page = MenuPage.Main }
     }
 }

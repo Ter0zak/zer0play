@@ -242,6 +242,7 @@ fun songActions(
     playlistAdds: Boolean = false,
     discoveryRadio: Boolean = false,
     fixSong: Boolean = false,
+    otherArtist: Boolean = false,
 ): List<SongAction> = buildList {
     add(SongAction.PlayNext)
     add(SongAction.AddToQueue)
@@ -274,7 +275,7 @@ fun songActions(
         add(SongAction.Like)
         add(SongAction.Rate)
         if (!place.onAlbumPage) add(SongAction.GoToAlbum)
-        if (!place.onArtistPage) add(SongAction.GoToArtist)
+        if (!place.onArtistPage || otherArtist) add(SongAction.GoToArtist)
         if (phone) {
             add(SongAction.SetAsSound)
             add(SongAction.DeleteFromPhone)

@@ -1,3 +1,7 @@
+## 1.2.0
+
+- Tap individual credited artists in Now Playing, or choose one from **Go to artist** in a track’s long-press menu.
+
 ## 1.1.10
 
 - **Track-only artists in the library**: server syncs now retain artists who only appear on individual song credits (without owning an album), and library merging keeps those artists and their song counts instead of dropping them.

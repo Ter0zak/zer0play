@@ -44,6 +44,7 @@ import kotlinx.coroutines.launch
 @HiltViewModel(assistedFactory = OnlineArtistViewModel.Factory::class)
 class OnlineArtistViewModel @AssistedInject constructor(
     @Assisted private val id: String,
+    @Assisted private val creditedName: String?,
     private val discovery: Discovery,
     private val playback: PlaybackConnection,
 ) : ViewModel() {
@@ -56,7 +57,7 @@ class OnlineArtistViewModel @AssistedInject constructor(
 
     fun reload() {
         _page.value = LoadState.Loading
-        viewModelScope.launch { _page.value = loadOnline { discovery.artist(id, resolveLocal = true) } }
+        viewModelScope.launch { _page.value = loadOnline { if (creditedName != null) discovery.creditedArtist(creditedName) else discovery.artist(id, resolveLocal = true) } }
     }
 
     fun play(found: OnlineArtistPage, index: Int = 0, shuffle: Boolean = false) {
@@ -65,7 +66,7 @@ class OnlineArtistViewModel @AssistedInject constructor(
 
     @AssistedFactory
     interface Factory {
-        fun create(id: String): OnlineArtistViewModel
+        fun create(id: String, creditedName: String?): OnlineArtistViewModel
     }
 }
 
@@ -75,7 +76,8 @@ fun OnlineArtistScreen(
     id: String,
     onOpen: (NavKey) -> Unit,
     onBack: () -> Unit,
-    vm: OnlineArtistViewModel = hiltViewModel<OnlineArtistViewModel, OnlineArtistViewModel.Factory> { it.create(id) },
+    creditedName: String? = null,
+    vm: OnlineArtistViewModel = hiltViewModel<OnlineArtistViewModel, OnlineArtistViewModel.Factory> { it.create(id, creditedName) },
 ) {
     val page by vm.page.collectAsStateWithLifecycle()
 
@@ -87,7 +89,7 @@ fun OnlineArtistScreen(
 
     Box(Modifier.fillMaxSize()) {
         LoadStateContent(page, onRetry = vm::reload) { found ->
-            PageArtwork(OnlineArtistRoute(id), found.artist.artwork)
+            PageArtwork(OnlineArtistRoute(id, creditedName), found.artist.artwork)
             ArtistGrid {
                 item(key = "header", span = { GridItemSpan(maxLineSpan) }) {
                     val tracks = found.credited

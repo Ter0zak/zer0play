@@ -66,6 +66,7 @@ import app.winters.octo.ui.common.SelectionBarHost
 import app.winters.octo.ui.common.rememberOpenedBeside
 import app.winters.octo.ui.nav.AlbumRoute
 import app.winters.octo.ui.nav.ArtistRoute
+import app.winters.octo.ui.nav.artistRoute
 import app.winters.octo.ui.nav.SoundRoute
 import app.winters.octo.ui.output.OutputList
 import app.winters.octo.ui.output.OutputsViewModel
@@ -242,9 +243,14 @@ private fun SongActionsPage(
     val byHand = keptRow?.reasons?.contains(Reasons.MANUAL) == true
     val place = menuPlace(context, song.albumId, song.artistId)
     val phone = song.onPhone && !isFind(trackId)
+    val artistCredits by produceState<List<ArtistCredit>?>(null, song.id) {
+        value = vm.artistCredits(song)
+    }
+    val artistChoices = artistCredits.orEmpty()
     val actions = songActions(
-        isFind(trackId),
-        radio,
+        find = isFind(trackId),
+        radio = radio,
+        otherArtist = artistChoices.size > 1,
         share = shareId != null,
         offline = !song.onPhone || keptRow != null,
         place = place,
@@ -392,21 +398,21 @@ private fun SongActionsPage(
                 })
                 SongAction.GoToArtist -> {
                     val sheet = LocalChoiceSheet.current
-                    val credits by produceState(emptyList<ArtistCredit>(), song.id) {
-                        value = vm.artistCredits(song)
-                    }
-                    GlassMenuAction(OctoIcons.Artist, "Go to artist", onClick = {
-                        state.close()
-                        if (credits.size >= 2) {
-                            sheet.show(
-                                ChoiceRequest("Go to artist", credits.map { Choice(it.name) }, selected = -1) { index ->
-                                    onOpen(ArtistRoute(credits[index].id))
-                                },
-                            )
-                        } else {
-                            onOpen(ArtistRoute(credits.firstOrNull()?.id ?: song.artistId))
-                        }
-                    })
+                    GlassMenuAction(
+                        OctoIcons.Artist, "Go to artist",
+                        enabled = artistCredits != null,
+                        opensPage = artistChoices.size > 1,
+                        onClick = {
+                            state.close()
+                            if (artistChoices.size > 1) {
+                                sheet.show(ChoiceRequest("Go to artist", artistChoices.map { Choice(it.name) }, selected = -1) { index ->
+                                    onOpen(artistChoices[index].artistRoute())
+                                })
+                            } else {
+                                onOpen(artistChoices.firstOrNull()?.artistRoute() ?: ArtistRoute(song.artistId))
+                            }
+                        },
+                    )
                 }
                 SongAction.SetAsSound -> GlassMenuAction(OctoIcons.Ringtone, "Set as ringtone", onClick = {
                     state.close()

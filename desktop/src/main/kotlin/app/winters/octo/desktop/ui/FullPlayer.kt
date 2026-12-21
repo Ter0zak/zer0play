@@ -1,7 +1,6 @@
 package app.winters.octo.desktop.ui
 
 import app.winters.octo.design.motionScale
-import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.heightIn
 import app.winters.octo.design.Focus
 import app.winters.octo.desktop.nav.SEEK_STEP_MS
@@ -63,6 +62,7 @@ import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import app.winters.octo.desktop.AppState
+import app.winters.octo.desktop.ter0.SongArtistLine
 import app.winters.octo.desktop.SidePanel
 import app.winters.octo.desktop.liveSongCover
 import app.winters.octo.desktop.library.Cover
@@ -427,16 +427,11 @@ private fun PlayerColumn(
         Row(Modifier.fillMaxWidth().onGloballyPositioned { onTitleTop(with(density) { it.positionInRoot().y.toDp() }) }, verticalAlignment = Alignment.Top) {
             Column(Modifier.weight(1f)) {
                 MarkedTitle(song, OctoType.headline, markColor = muted) { Txt(song.title, OctoType.headline, ink, it, maxLines = 2) }
-                val artist = song.displayArtist ?: song.artist.orEmpty()
-                Txt(
-                    artist,
-                    OctoType.body,
-                    muted,
-                    Modifier.heightIn(min = Focus.MinTarget).clickable(enabled = song.artistId != null, role = Role.Button) {
-                        song.artistId?.let { app.navigator.go(Page.Artist(it, song.artist.orEmpty())) }
-                        app.fullPlayer = false
-                    },
-                )
+                SongArtistLine(song, app.library?.index, OctoType.body, muted,
+                    Modifier.heightIn(min = Focus.MinTarget), maxLines = 2) { credit ->
+                    app.navigator.go(Page.Artist(credit.id, credit.name))
+                    app.fullPlayer = false
+                }
                 if (rated != null) {
                     // A step of air under the artist, then the stars at the
                     // heart's icon size, their hit boxes the 24 the pointer
