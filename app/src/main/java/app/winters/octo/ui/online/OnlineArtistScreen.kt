@@ -43,8 +43,8 @@ import kotlinx.coroutines.launch
 
 @HiltViewModel(assistedFactory = OnlineArtistViewModel.Factory::class)
 class OnlineArtistViewModel @AssistedInject constructor(
-    @Assisted private val id: String,
-    @Assisted private val creditedName: String?,
+    @Assisted("id") private val id: String,
+    @Assisted("creditedName") private val creditedName: String?,
     private val discovery: Discovery,
     private val playback: PlaybackConnection,
 ) : ViewModel() {
@@ -66,7 +66,7 @@ class OnlineArtistViewModel @AssistedInject constructor(
 
     @AssistedFactory
     interface Factory {
-        fun create(id: String, creditedName: String?): OnlineArtistViewModel
+        fun create(@Assisted("id") id: String, @Assisted("creditedName") creditedName: String?): OnlineArtistViewModel
     }
 }
 
