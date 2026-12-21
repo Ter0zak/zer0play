@@ -260,6 +260,7 @@ fun StatsPage(app: AppState, visit: Visit) {
         // Read again when the song changes, as a play counts then.
         val playing by remember(app.player) { app.player.state.map { it.current?.song?.id }.distinctUntilChanged() }
             .collectAsState(app.player.state.value.current?.song?.id)
+        var progress by remember(index, source, profiles, range, reloadNonce) { mutableStateOf<String?>(null) }
         val view by produceState<StatsView?>(null, index, range, period, source, profiles, reloadNonce, if (remote) null else playing) {
             value = null
             problem = null
@@ -270,7 +271,9 @@ fun StatsPage(app: AppState, visit: Visit) {
                 try {
                     value = app.chartCache.review(index, source, profiles, range, forceRefresh = forceRefresh) { history ->
                         withContext(Dispatchers.IO) {
-                            if (source == StatsSource.ListenBrainz) ListenBrainz(app.http, brainz).review(index, range, zone, history = history)
+                            if (source == StatsSource.ListenBrainz) ListenBrainz(app.http, brainz).review(index, range, zone, history = history) { done, total ->
+                                progress = "Building ListenBrainz charts from history · %,d of %,d plays".format(done, total)
+                            }
                             else lastFmStats(LastFm(app.http, lastFm, Ter0Settings.lastFmKey.trim()), range, index, zone, history = history)
                         }
                     }
@@ -389,11 +392,11 @@ fun StatsPage(app: AppState, visit: Visit) {
                 return@LazyColumn
             }
             if (shown == null) {
-                item(key = "loading") { PageLoadingLine(if (remote) "Asking ${source.label}" else "Counting") }
+                item(key = "loading") { PageLoadingLine(progress ?: if (remote) "Asking ${source.label}" else "Counting") }
                 return@LazyColumn
             }
             if (shown.chartsPending) item(key = "pending") {
-                Txt("ListenBrainz is still calculating some charts.", DesktopType.body, OctoColors.TextSecondary)
+                Txt("ListenBrainz charts may be incomplete. Refresh to retry.", DesktopType.body, OctoColors.TextSecondary)
             }
             if (shown.plays == 0L) {
                 item(key = "none") { NothingHere("Nothing played yet", if (range == null) "Play something and it counts here." else "Nothing played in this stretch.") }

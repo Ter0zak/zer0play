@@ -121,7 +121,11 @@ internal fun chartView(
                 open = here?.let { Page.Artist(it.id, it.name) }, url = e.url.takeIf { here == null }, mbid = e.mbid)
         },
         topAlbums = albums.take(count).map { e ->
-            val here = match(e, library::album)
+            // Different editions can have different release IDs. Require a
+            // unique title and matching performer before opening another edition.
+            val here = match(e, library::album) ?: if (!lastFm && e.mbid != null) {
+                library.album(e.copy(mbid = null), lastFm = true)
+            } else null
             StatItem(e.name, e.label(here != null), here?.coverArt, e.plays,
                 open = here?.let { Page.Album(it.id) }, url = e.url.takeIf { here == null }, mbid = e.mbid)
         },
@@ -190,13 +194,18 @@ internal class ChartCache {
             profile = account
         }
         val key = source to range
-        if (forceRefresh) views.remove(key)
+        if (forceRefresh) {
+            if (source == StatsSource.ListenBrainz) {
+                views.keys.removeAll { it.first == source }
+                history = ReviewHistory(history.lastFm)
+            } else views.remove(key)
+        }
         val lifetime = if (range != null && range.end <= LocalDate.now()) 86_400_000L else 300_000L
         views[key]?.let { if (System.currentTimeMillis() - it.time < lifetime) return it.view }
         val active = history
         val view = load(active)
         val empty = view.plays == 0L && view.topArtists.isEmpty() && view.topAlbums.isEmpty() && view.topSongs.isEmpty()
-        if (!empty && history === active && library === index && profile == account) {
+        if (!empty && !view.chartsPending && history === active && library === index && profile == account) {
             views[key] = Saved(System.currentTimeMillis(), view)
             if (views.size > 12) views.remove(views.keys.first())
         }

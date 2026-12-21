@@ -3,6 +3,15 @@
 The version shows in Settings > About. The middle number goes up for new
 features, the last one for fixes.
 
+## 1.5.7
+
+- ListenBrainz reviews combine imported and tagged plays when the artist,
+  album or song matches unambiguously. Albums can open a matching library
+  edition when ListenBrainz reports a different release ID.
+- All time builds missing ListenBrainz charts from public listening history
+  and shows progress. Large imports can take several minutes.
+- Refresh reloads ListenBrainz history, including previously viewed dates.
+
 ## 1.5.6
 
 - **Mix & Playlist header downloads**: added a Download button directly to

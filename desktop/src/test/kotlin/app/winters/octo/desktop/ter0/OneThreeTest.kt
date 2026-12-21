@@ -182,9 +182,36 @@ class OneThreeTest {
             assertTrue(calls.drop(1).all { it.url.queryParameter("range") == "all_time" })
             server.payload(""""count":12""")
             repeat(3) { server.enqueue(MockResponse.Builder().code(204).build()) }
+            server.payload(""""listens":[]""")
             val pending = server.reader().review(index, null)
             assertTrue(pending.chartsPending)
             assertEquals(12L, pending.plays)
+        }
+    }
+
+    @Test
+    fun missingChartsUseHistoryAndCombineTaggedAndUntaggedListens() = runBlocking {
+        MockWebServer().use { server ->
+            server.start()
+            server.payload(""""count":2""")
+            repeat(3) { server.enqueue(MockResponse.Builder().code(204).build()) }
+            server.payload(""""listens":[
+                {"listened_at":200,"track_metadata":{"artist_name":"One","track_name":"Voice","release_name":"Release"}},
+                {"listened_at":100,"track_metadata":{"artist_name":"ONE","track_name":"Voice","release_name":"Release",
+                    "additional_info":{"artist_mbids":["first"],"recording_mbid":"recording","release_mbid":"edition"}}}
+            ]""")
+            val progress = mutableListOf<Long>()
+            val view = server.reader().review(index, null) { done, _ -> progress.add(done) }
+            assertEquals(listOf(0L, 2L), progress)
+            assertFalse(view.chartsPending)
+            assertEquals(1, view.artists)
+            assertEquals(1, view.songs)
+            assertEquals("One", view.topArtists.single().title)
+            assertEquals(2L, view.topArtists.single().plays)
+            assertEquals(2L, view.topAlbums.single().plays)
+            assertEquals(Page.Album("r"), view.topAlbums.single().open)
+            assertEquals(2L, view.topSongs.single().plays)
+            assertEquals("s", view.topSongs.single().song?.id)
         }
     }
 

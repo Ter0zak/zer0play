@@ -4,8 +4,8 @@ import java.time.LocalDate
 
 // Each ChartCache owns one history for its current library, profiles and time
 // zone. Keep the two services separate and never store raw API responses.
-internal class ReviewHistory {
-    val lastFm = HistoryDays<Long>()
+internal class ReviewHistory(val lastFm: HistoryDays<Long> = HistoryDays()) {
+    var allTimeBrainz: StatsView? = null
     val brainz = HistoryDays<List<ListenCredit>>(maxWeight = 40_000) { it.size }
 }
 
