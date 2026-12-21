@@ -246,6 +246,7 @@ fun SongTable(
     // A line among the rows, on their columns, and rows that hold the places
     // of songs still to come.
     note: TableNote? = null,
+    communityListens: Map<String, Long>? = null,
     footer: LazyListScope.() -> Unit = {},
     header: LazyListScope.() -> Unit = {},
 ) {
@@ -422,6 +423,7 @@ fun SongTable(
             stickyHeader(key = HeaderKey) {
                 HeaderRow(
                     app, id, shown, chosen, columns, order, onSort, stuck, marks, padding,
+                    community = communityListens != null,
                     cell = ::cell,
                     widthNow = ::widthOf,
                     onDrag = { column, change -> dragging[column] = (widthOf(column) + change).coerceAtLeast(specOf(column).min) },
@@ -451,6 +453,7 @@ fun SongTable(
                     outside = row.song.id in outside,
                     marks = marks,
                     number = number,
+                    communityListens = communityListens?.get(row.song.id),
                     cell = ::cell,
                     onPress = { primary, toggle, range ->
                         runCatching { focus.requestFocus() }
@@ -618,6 +621,7 @@ private fun HeaderRow(
     widthNow: (SongColumn) -> Dp,
     onDrag: (SongColumn, Dp) -> Unit,
     onDragEnd: (SongColumn) -> Unit,
+    community: Boolean,
 ) {
     var anchor by remember { mutableStateOf(IntRect.Zero) }
     val openColumns = { app.popups.showUnder(anchor, width = ColumnsMenuWidth) { close -> ColumnsMenu(app, id, chosen, defaults, close) } }
@@ -665,7 +669,7 @@ private fun HeaderRow(
                                 Glyph(OctoIcons.Like, size = IconSize.Inline, tint = if (active) OctoColors.TextPrimary else OctoColors.TextMuted)
                             }
                         } else {
-                            Txt(column.title.uppercase(), DesktopType.label, if (active) OctoColors.TextPrimary else OctoColors.TextMuted)
+                            Txt(if (community && column == SongColumn.Plays) "Listens" else column.title.uppercase(), DesktopType.label, if (active) OctoColors.TextPrimary else OctoColors.TextMuted)
                         }
                         if (active) Glyph(if (order.descending) OctoIcons.Descending else OctoIcons.Ascending, Modifier.padding(start = Space.Xs), size = IconSize.Inline - Space.Xxs, exact = true)
                     }
@@ -771,6 +775,7 @@ private fun SongRow(
     onMore: (IntOffset) -> Unit,
     // The row as a drop target, while a drag it takes is under way.
     drop: Pair<String, Modifier>? = null,
+    communityListens: Long?,
 ) {
     val interaction = remember { MutableInteractionSource() }
     // Where the row is in the window, to follow a drag in window terms, and
@@ -842,7 +847,7 @@ private fun SongRow(
                 Box(cell(this, column), contentAlignment = if (specOf(column).endAligned) Alignment.CenterEnd else Alignment.CenterStart) {
                     // The keyboard's row shows its cut title whole.
                     CompositionLocalProvider(LocalKeyboardHere provides (focused && ringed && column == SongColumn.Title)) {
-                        SongCell(app, column, index, row.song, playing, sounding, hovered, covers, heartInTitle, outside, number, onPlay)
+                        SongCell(app, column, index, row.song, playing, sounding, hovered, covers, heartInTitle, outside, number, onPlay, communityListens)
                     }
                 }
             }
@@ -888,6 +893,7 @@ private fun SongCell(
     outside: Boolean,
     number: (Int, Song) -> String,
     onPlay: () -> Unit,
+    communityListens: Long?,
 ) {
     val muted = OctoColors.TextMuted
     val numbers = DesktopType.table.copy(fontFeatureSettings = "tnum")
@@ -930,7 +936,7 @@ private fun SongCell(
         SongColumn.Year -> Txt(song.year?.takeIf { it > 0 }?.toString().orEmpty(), numbers, muted, align = TextAlign.End)
         SongColumn.Added -> Txt(dateText(song.created), numbers, muted)
         SongColumn.Played -> Txt(dateText(song.played), numbers, muted)
-        SongColumn.Plays -> if (!outside) Txt(PlayCounts.of(song)?.takeIf { it > 0 }?.toString().orEmpty(), numbers, muted, align = TextAlign.End)
+        SongColumn.Plays -> if (!outside) Txt(communityListens?.let { "%,d".format(it) } ?: PlayCounts.of(song)?.takeIf { it > 0 }?.toString().orEmpty(), numbers, muted, align = TextAlign.End)
         // Shown only: rating is in the menu, where a stray click cannot set
         // it (on an Octo server one star can take a song out of the library).
         SongColumn.Rating -> if (!outside) {

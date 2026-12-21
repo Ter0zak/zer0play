@@ -173,7 +173,8 @@ internal fun OfflineRows(app: AppState, settings: AppSettings) {
                 if (status.failed > 0) add("${status.failed} could not be fetched")
             }.joinToString(", "),
         ) {
-            RowAction("Check now", offline::poke)
+            if (status.failed > 0) RowAction("Retry all downloads", offline::poke, enabled = !status.busy)
+            else RowAction("Check now", offline::poke)
         }
         SettingRow("Folder", offline.folder.absolutePath) {
             RowAction("Change", {

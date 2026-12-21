@@ -271,13 +271,14 @@ private fun ArtistBody(app: AppState, visit: Visit, id: String, fallbackName: St
     val choice = Ter0Settings.popularMix
     val mix = if (!communityEnabled && choice == PopularMix.ListenBrainz) PopularMix.Mixed else choice
     val communitySelected = mix == PopularMix.ListenBrainz
+    var rankingAttempt by remember(mbid, communityEnabled) { mutableStateOf(0) }
     var rankingFailed by remember(mbid, communityEnabled) { mutableStateOf(false) }
     var community by remember(mbid, communityEnabled) { mutableStateOf<List<ChartEntry>?>(null) }
     var metadata by remember(mbid, communityEnabled) { mutableStateOf<ArtistMetadata?>(null) }
     LaunchedEffect(mbid, communityEnabled) {
         if (communityEnabled && mbid != null) metadata = ArtistCommunity.metadata(mbid)
     }
-    LaunchedEffect(mbid, communitySelected) {
+    LaunchedEffect(mbid, communitySelected, rankingAttempt) {
         if (communitySelected && mbid != null && community == null) {
             rankingFailed = false
             community = ArtistCommunity.recordings(mbid, name)
@@ -498,7 +499,7 @@ private fun ArtistBody(app: AppState, visit: Visit, id: String, fallbackName: St
                         communitySelected -> {
                             val message = when {
                                 mbid == null -> "This artist has no MusicBrainz ID in the library."
-                                rankingFailed -> "Couldn’t load ListenBrainz rankings. Switch tabs and try again."
+                                rankingFailed -> "Couldn’t load ListenBrainz rankings."
                                 community == null -> "Reading ListenBrainz community rankings…"
                                 shownCommunity.isEmpty() && settings.libraryOnly && !community.isNullOrEmpty() ->
                                     "None of these ListenBrainz recordings matched your library."
@@ -506,9 +507,12 @@ private fun ArtistBody(app: AppState, visit: Visit, id: String, fallbackName: St
                                 else -> null
                             }
                             if (message != null) {
-                                Txt(message, DesktopType.body, OctoColors.TextMuted, Modifier.padding(bottom = Space.L))
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Txt(message, DesktopType.body, OctoColors.TextMuted)
+                                    if (rankingFailed) TextAction("Retry", { rankingAttempt++ })
+                                }
                             } else {
-                                CommunitySongs(app, if (topAll) shownCommunity else shownCommunity.take(topShown), popular)
+                                CommunitySongs(app, if (topAll) shownCommunity else shownCommunity.take(topShown))
                             }
                         }
                         popular.isEmpty() -> {
@@ -612,17 +616,23 @@ internal fun artistFacts(albums: List<Album>, libraryOnly: Boolean, known: Boole
 }
 
 @Composable
-private fun CommunitySongs(app: AppState, rows: List<Pair<ChartEntry, Song?>>, playable: List<Song>) {
-    for ((entry, song) in rows) {
+private fun CommunitySongs(app: AppState, rows: List<Pair<ChartEntry, Song?>>) {
+    val library = rows.mapIndexedNotNull { index, (entry, song) -> song?.let { Triple(index + 1, entry, it) } }
+        .distinctBy { it.third.id }
+    if (library.isNotEmpty()) {
+        val ranks = library.associate { (rank, _, song) -> song.id to rank }
+        val listens = library.associate { (_, entry, song) -> song.id to entry.plays }
+        TopSongs(app, library.map { it.third }, listens, ranks)
+    }
+    for ((index, row) in rows.withIndex()) {
+        val (entry, song) = row
+        if (song != null) continue
+        val url = entry.url ?: continue
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f)) {
-                TextAction(entry.name, {
-                    if (song != null) app.play(playable, start = playable.indexOf(song))
-                    else if (entry.url != null) app.openUrl(entry.url)
-                })
+                TextAction("${index + 1}   ${entry.name}", { app.openUrl(url) })
             }
-            val location = if (song == null) " · Outside library" else ""
-            Txt("%,d community listens%s".format(entry.plays, location), DesktopType.body, OctoColors.TextMuted)
+            Txt("%,d listens · Outside library".format(entry.plays), DesktopType.body, OctoColors.TextMuted)
         }
     }
 }
@@ -630,7 +640,9 @@ private fun CommunitySongs(app: AppState, rows: List<Pair<ChartEntry, Song?>>, p
 // Their most played songs as a small table of their own, as tall as its
 // rows, so the page scrolls past it.
 @Composable
-private fun TopSongs(app: AppState, songs: List<Song>) {
+private fun TopSongs(
+    app: AppState, songs: List<Song>, communityListens: Map<String, Long>? = null, ranks: Map<String, Int> = emptyMap(),
+) {
     val settings by app.settings.state.collectAsState()
     val height = ControlHeight.M + FrameSize.Hairline + rowHeightFor(settings.density) * songs.size
     SongTable(
@@ -640,6 +652,8 @@ private fun TopSongs(app: AppState, songs: List<Song>) {
         rememberLazyListState(),
         Modifier.height(height),
         id = "artist",
+        number = { index, song -> (ranks[song.id] ?: index + 1).toString() },
+        communityListens = communityListens,
         padding = androidx.compose.foundation.layout.PaddingValues(),
     )
 }

@@ -3,6 +3,7 @@ package app.winters.octo.desktop.ter0
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
@@ -27,24 +28,34 @@ internal object ArtistCommunity {
         .build()
     private val musicBrainzPace = RequestPace(1100)
 
-    private suspend fun get(url: String, pace: RequestPace, json: JsonObject? = null) = withTimeoutOrNull(8_000) {
-        try {
+    private suspend fun get(url: String, pace: RequestPace, json: JsonObject? = null) = withTimeoutOrNull(24_000) {
+        val request = Request.Builder().url(url)
+            .header("User-Agent", "zer0play/1.4 (https://github.com/Ter0zak/zer0play)")
+            .header("Accept", "application/json")
+            .apply { if (json != null) post(json.toString().toRequestBody("application/json".toMediaType())) }
+            .build()
+        repeat(3) { attempt ->
+            if (attempt > 0) delay(attempt * 1000L)
             pace.waitTurn()
-            val request = Request.Builder().url(url)
-                .header("User-Agent", "zer0play/1.4 (https://github.com/Ter0zak/zer0play)")
-                .header("Accept", "application/json")
-                .apply { if (json != null) post(json.toString().toRequestBody("application/json".toMediaType())) }
-                .build()
-            val (response, body) = runInterruptible(Dispatchers.IO) {
-                http.newCall(request).execute().use { it to if (it.isSuccessful) it.body.string() else null }
+            val result = try {
+                runInterruptible(Dispatchers.IO) {
+                    http.newCall(request).execute().use { it to if (it.isSuccessful) it.body.string() else null }
+                }
+            } catch (_: IOException) {
+                return@repeat
             }
+            val (response, body) = result
             pace.observe(response)
-            body?.let(Json::parseToJsonElement)
-        } catch (_: IOException) {
-            null
-        } catch (_: IllegalArgumentException) {
-            null
+            if (body != null) {
+                return@withTimeoutOrNull try {
+                    Json.parseToJsonElement(body)
+                } catch (_: IllegalArgumentException) {
+                    null
+                }
+            }
+            if (response.code != 408 && response.code != 429 && response.code !in 500..599) return@withTimeoutOrNull null
         }
+        null
     }
 
     suspend fun recordings(mbid: String, name: String): List<ChartEntry>? {
