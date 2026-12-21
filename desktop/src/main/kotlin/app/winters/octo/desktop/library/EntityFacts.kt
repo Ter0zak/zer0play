@@ -59,7 +59,7 @@ fun appearsOn(index: LibraryIndex, artistId: String, own: Set<String>): List<Alb
     index.songs.forEach { song ->
         val albumId = song.albumId ?: return@forEach
         if (albumId in own) return@forEach
-        if (song.artistId == artistId || song.artists.any { it.id == artistId }) ids += albumId
+        if (song.creditsArtist(artistId)) ids += albumId
     }
     if (ids.isEmpty()) return emptyList()
     val albums = index.albums.filter { it.id in ids && it.artistId != artistId }
@@ -80,7 +80,7 @@ fun songsAlbumByAlbum(songs: List<Song>, albums: List<Album>): List<Song> {
 // server lists. With "Library songs only" on, only the library's. `known`
 // says the library knows the artist: then only the library's albums, even
 // none, since a featured or compilation-only artist owns no album under
-// their own name (their songs are in [creditedSongs]).
+// their own name (their songs are found from track credits).
 fun artistPlayAlbums(albums: List<Album>, libraryOnly: Boolean, known: Boolean = false): List<Album> {
     val library = albums.filterNot { it.isExternal }
     return if (libraryOnly || known) library else library.ifEmpty { albums }
@@ -106,21 +106,21 @@ fun artistShelves(shelfAlbums: List<Album>, appears: List<Album>, own: Set<Strin
     return mine + theirs
 }
 
-// The library's songs credited to an artist, on any album: album by album in
-// the order their "Appears on" shelf shows, then any on no album of the
-// library's.
-fun creditedSongs(index: LibraryIndex, artistId: String): List<Song> {
-    val credited = index.songs.filter { it.artistId == artistId || it.artists.any { artist -> artist.id == artistId } }
-    val ordered = songsAlbumByAlbum(credited, appearsOn(index, artistId, emptySet()))
-    val placed = ordered.mapTo(HashSet()) { it.id }
-    return ordered + credited.filterNot { it.id in placed }
-}
+internal fun Song.creditsArtist(artistId: String): Boolean =
+    this.artistId == artistId || artists.any { it.id == artistId }
 
-// What an artist's Play takes from the library: the songs of the albums it
-// plays, or, for a library artist with no album of their own, the songs
-// credited to them. Nothing for an artist the library doesn't know.
-fun librarySongsOfArtist(index: LibraryIndex, artistId: String, playAlbums: List<Album>): List<Song> =
-    songsAlbumByAlbum(index.songs, playAlbums).ifEmpty { if (index.hasArtist(artistId)) creditedSongs(index, artistId) else emptyList() }
+internal fun Album.isFiledUnder(artistId: String): Boolean =
+    this.artistId == artistId || artists.any { it.id == artistId } ||
+        (this.artistId.isNullOrBlank() && artists.none { it.id.isNotBlank() })
+
+// Keep the full track list of owned albums, plus individual appearances.
+fun librarySongsOfArtist(index: LibraryIndex, artistId: String, playAlbums: List<Album>): List<Song> {
+    val owned = playAlbums.mapTo(HashSet()) { it.id }
+    val songs = index.songs.filter { it.albumId in owned || it.creditsArtist(artistId) }
+    val guestAlbums = songs.mapNotNullTo(HashSet()) { it.albumId }.apply { removeAll(owned) }
+    val appearances = sortAlbums(index.albums.filter { it.id in guestAlbums }, SortList.ArtistAlbums.default)
+    return (songsAlbumByAlbum(songs, playAlbums + appearances) + songs).distinctBy { it.id }
+}
 
 // The albums an artist page puts on its shelves: all the server lists, or
 // with "Library songs only" on, the library's alone.

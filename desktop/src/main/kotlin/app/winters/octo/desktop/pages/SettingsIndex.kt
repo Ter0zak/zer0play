@@ -1,6 +1,7 @@
 package app.winters.octo.desktop.pages
 
 import app.winters.octo.desktop.ter0.LISTEN_BRAINZ_CARD
+import app.winters.octo.desktop.ter0.ARTIST_COMMUNITY_SETTING
 import app.winters.octo.desktop.ter0.LAST_FM_CARD
 import app.winters.octo.desktop.ter0.OCTO_EXTRAS
 import app.winters.octo.desktop.ter0.COVER_SIZE
@@ -310,6 +311,7 @@ val DesktopSettingsIndex: List<SettingsIndexEntry> = index {
     if (Brand.STATS_PAGE) page(SettingsKey.Listening) {
         card(LISTEN_BRAINZ_CARD, keywords = listOf("listenbrainz", "musicbrainz", "stats", "history", "reviews")) {
             row("ListenBrainz username", listOf("listenbrainz", "profile"), "Read a public profile in Stats and mixes")
+            row(ARTIST_COMMUNITY_SETTING, listOf("listenbrainz", "musicbrainz", "artist", "popular"), "Community rankings and artist details")
         }
         card(LAST_FM_CARD, keywords = listOf("last.fm", "lastfm", "api key", "stats", "scrobbles", "year in review")) {
             row("Last.fm username", listOf("last.fm", "lastfm", "profile", "username"), "For Stats and mix history", id = settingsSlug("Username"))

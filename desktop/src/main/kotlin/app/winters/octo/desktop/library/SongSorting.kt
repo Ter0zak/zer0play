@@ -1,5 +1,7 @@
 package app.winters.octo.desktop.library
 
+import app.winters.octo.desktop.ter0.releasedOn
+
 import app.winters.octo.catalog.naturalSortKey
 import app.winters.octo.query.SubsonicSongs
 import app.winters.octo.query.sortSongsBy
@@ -73,7 +75,13 @@ fun sortAlbums(albums: List<Album>, order: SortOrder): List<Album> {
     return when (by) {
         AlbumSort.Title -> sortedByKey(albums, down, { keys.of(it.name) }, byName)
         AlbumSort.Artist -> sortedByKey(albums, down, { keys.of(it.artist) }, compareBy<Album>({ it.year ?: 0 }, { keys.of(it.name) }, { it.id }))
-        AlbumSort.Year -> sortedByKey(albums, down, { it.year?.takeIf { y -> y > 0 } }, byName)
+        AlbumSort.Year -> sortedByKey(albums, down, { album ->
+            val (year, month, day) = releasedOn(album)
+            year.takeIf { it > 0 }?.let {
+                it.toLong() * 10_000 + (month.takeIf { m -> m in 1..12 } ?: 0) * 100 +
+                    (day.takeIf { d -> month in 1..12 && d in 1..31 } ?: 0)
+            }
+        }, byName)
         AlbumSort.RecentlyAdded -> sortedByKey(albums, down, { serverTime(it.created) }, byName)
         AlbumSort.SongCount -> sortedByKey(albums, down, { it.songCount }, byName)
         AlbumSort.Length -> sortedByKey(albums, down, { it.duration.takeIf { d -> d > 0 } }, byName)

@@ -286,6 +286,29 @@ class OneThreeTest {
     }
 
     @Test
+    fun listenBrainzPrefersTheNamedAlbumAndMatchesAnUnambiguousRecordingAlias() {
+        val stayc = Artist("stayc", "STAYC")
+        val girls = Artist("girls", "Girls’ Generation", musicBrainzId = "girls-mbid")
+        val original = Album("original", "STEREOTYPE", stayc.name, stayc.id, musicBrainzId = "stereotype")
+        val japanese = Album("japanese", "STAY ALIVE", stayc.name, stayc.id, musicBrainzId = "stay-alive")
+        val originalSong = Song("song", "STEREOTYPE", albumId = original.id, artist = stayc.name, artistId = stayc.id)
+        val alternateSong = Song("alternate", "STEREOTYPE (Japanese ver.)", albumId = japanese.id,
+            artist = stayc.name, artistId = stayc.id, musicBrainzId = "japanese-song")
+        val genie = Song("genie", "소원을 말해봐 (Genie)", artist = girls.name, artistId = girls.id, musicBrainzId = "local-genie")
+        val library = LibraryIndex(listOf(originalSong, alternateSong, genie), listOf(original, japanese), listOf(stayc, girls))
+        val album = ChartEntry("STEREOTYPE", "STAYC", 197, mbid = "stay-alive")
+        val song = ChartEntry("STEREOTYPE", "STAYC", 197, mbid = "japanese-song", releaseId = "stay-alive")
+        val alias = ChartEntry("Genie", "Girls' Generation", 40, mbid = "mapped-genie", artistIds = listOf("girls-mbid"))
+        val view = chartView(emptyList(), listOf(album), listOf(song, alias), 237, null, null, library)
+        assertEquals(Page.Album(original.id), view.topAlbums.single().open)
+        assertEquals(listOf("song", "genie"), view.topSongs.map { it.song?.id })
+
+        val plainGenie = genie.copy(id = "another", title = "Genie", musicBrainzId = "other-local-genie")
+        val ambiguous = LibraryIndex(library.songs + plainGenie, library.albums, library.artists)
+        assertNull(ambiguous.chartLibrary.listenBrainzSong(alias))
+    }
+
+    @Test
     fun calendarReviewsPageBackAcrossDaylightSavingAndKeepOutsideListens() = runBlocking {
         MockWebServer().use { server ->
             server.start()

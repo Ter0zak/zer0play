@@ -11,6 +11,7 @@ import app.winters.octo.design.OctoIcons
 import app.winters.octo.desktop.library.LibraryIndex
 import app.winters.octo.desktop.pages.SettingRow
 import app.winters.octo.desktop.pages.SettingsCard
+import app.winters.octo.desktop.pages.SwitchRow
 import java.io.IOException
 import java.time.Instant
 import java.time.LocalDate
@@ -28,25 +29,28 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 
+const val ARTIST_COMMUNITY_SETTING = "Artist community data"
 const val LISTEN_BRAINZ_CARD = "ListenBrainz (read only)"
 
 @Composable
 fun ListenBrainzCard() {
     SettingsCard(LISTEN_BRAINZ_CARD, OctoIcons.Wave) {
-        SettingRow("ListenBrainz username", "Read public charts and listening history. Leave blank to disable. Navidrome handles scrobbling.") {
+        SettingRow("ListenBrainz username", "Read public charts and listening history. Leave blank to disable profile reads. Navidrome handles scrobbling.") {
             Box(Modifier.width(260.dp)) {
                 GlassField(Ter0Settings.listenBrainzUser, Ter0Settings::listenBrainz, Modifier.fillMaxWidth(), placeholder = "username")
             }
         }
+        SwitchRow(ARTIST_COMMUNITY_SETTING, "Show ListenBrainz rankings and MusicBrainz artist details using public artist IDs.",
+            Ter0Settings.artistCommunity, change = Ter0Settings::artistCommunity)
     }
 }
 
-private val listenPace = RequestPace(1050)
+internal val listenPace = RequestPace(1050)
 private const val PAGE_SIZE = 1000
 
-private fun JsonObject.word(key: String) = (this[key] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+internal fun JsonObject.word(key: String) = (this[key] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
 private fun JsonObject.list(key: String) = (this[key] as? JsonArray).orEmpty().filterIsInstance<JsonObject>()
-private fun JsonObject.ids() = (this["artist_mbids"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull.identifier() }
+internal fun JsonObject.ids() = (this["artist_mbids"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull.identifier() }
 private fun JsonObject.fields(name: String) = this[name] as? JsonObject ?: JsonObject(emptyMap())
 
 private fun musicLink(kind: String, id: String?) = id?.let { "https://musicbrainz.org/$kind/$it" }

@@ -142,6 +142,7 @@ object Ter0Settings {
         val lastFmUser: String = "",
         val lastFmKey: String = "",
         val listenBrainzUser: String = "",
+        val artistCommunity: Boolean = false,
         val mixPhotos: Boolean = true,
         val mixHistory: MixHistory = MixHistory.Auto,
         val skipTagged: Boolean = true,
@@ -248,6 +249,13 @@ object Ter0Settings {
     val lastFmUser: String get() = saved.lastFmUser
     val lastFmKey: String get() = saved.lastFmKey
     val listenBrainzUser: String get() = saved.listenBrainzUser
+    val artistCommunity: Boolean get() = saved.artistCommunity
+
+    fun artistCommunity(on: Boolean) {
+        saved = saved.copy(artistCommunity = on)
+        save()
+    }
+
     val mixPhotos: Boolean get() = saved.mixPhotos
     val mixHistory: MixHistory get() = saved.mixHistory
 

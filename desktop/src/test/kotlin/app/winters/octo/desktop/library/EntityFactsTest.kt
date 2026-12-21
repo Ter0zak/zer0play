@@ -5,6 +5,9 @@ import app.winters.octo.subsonic.Album
 import app.winters.octo.subsonic.Artist
 import app.winters.octo.subsonic.ArtistRef
 import app.winters.octo.subsonic.DiscTitle
+import app.winters.octo.subsonic.ItemDate
+import app.winters.octo.sort.AlbumSort
+import app.winters.octo.sort.SortOrder
 import app.winters.octo.subsonic.Song
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -15,6 +18,20 @@ import org.junit.Test
 // What the album, artist, genre and folder pages work out.
 class EntityFactsTest {
     private fun flac(id: String, bits: Int = 24, rate: Int = 96_000) = Song(id, suffix = "flac", bitDepth = bits, samplingRate = rate)
+
+    @Test
+    fun albumYearSortUsesMonthsAndKeepsUnknownDatesLast() {
+        val albums = listOf(
+            Album("unknown"),
+            Album("december", releaseDate = ItemDate(2025, 12)),
+            Album("year", year = 2025),
+            Album("march", originalReleaseDate = ItemDate(2025, 3)),
+        )
+        assertEquals(listOf("year", "march", "december", "unknown"),
+            sortAlbums(albums, SortOrder(AlbumSort.Year, false)).map { it.id })
+        assertEquals(listOf("december", "march", "year", "unknown"),
+            sortAlbums(albums, SortOrder(AlbumSort.Year, true)).map { it.id })
+    }
 
     @Test
     fun oneFormatIsNamedInFull() {
@@ -245,8 +262,11 @@ class EntityFactsTest {
         assertEquals(listOf("comp", "feat"), librarySongsOfArtist(index, "f1", emptyList()).map { it.id })
         // An artist the library doesn't know takes nothing from it.
         assertEquals(emptyList<Song>(), librarySongsOfArtist(index, "nobody", emptyList()))
-        // With albums of their own, those albums' songs, as before.
-        assertEquals(listOf("comp", "other"), librarySongsOfArtist(index, "f1", listOf(Album("mix"))).map { it.id })
+        // Navidrome may return a compilation with only a track credit.
+        val participations = index.albums.filter { it.isFiledUnder("f1") }
+        assertEquals(listOf("comp", "feat"), librarySongsOfArtist(index, "f1", participations).map { it.id })
+        // A whole album credit keeps the album's other tracks as well.
+        assertEquals(listOf("comp", "other", "feat"), librarySongsOfArtist(index, "f1", listOf(Album("mix"))).map { it.id })
     }
 
     // The shelves show the outside albums, and leave them out with "Library

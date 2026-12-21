@@ -4,7 +4,9 @@ import app.winters.octo.desktop.ter0.automaticSongs
 import app.winters.octo.desktop.ter0.radioExclusions
 import app.winters.octo.desktop.library.LibraryIndex
 import app.winters.octo.desktop.library.artistPlayAlbums
-import app.winters.octo.desktop.library.creditedSongs
+import app.winters.octo.desktop.library.librarySongsOfArtist
+import app.winters.octo.desktop.library.isFiledUnder
+import app.winters.octo.desktop.library.creditsArtist
 import app.winters.octo.desktop.library.libraryOnlySongs
 import app.winters.octo.desktop.library.outsideIds
 import app.winters.octo.desktop.library.sortAlbums
@@ -641,13 +643,15 @@ internal fun AppState.onAutoplayCommitted(seed: Song, songs: List<Song>, effecti
 // outside album of a library artist.
 suspend fun AppState.artistSongs(id: String): List<Song> {
     val client = connection?.client ?: return emptyList()
-    // The library decides whether it knows the artist: one with no album of
-    // their own plays the songs credited to them, never the online ones.
     val index = library?.index
-    val known = index?.hasArtist(id) == true
-    val albums = sortAlbums(artistPlayAlbums(client.artist(id).album, settings.state.value.libraryOnly, known), SortList.ArtistAlbums.default)
-    if (albums.isEmpty() && index != null && known) return creditedSongs(index, id)
-    return coroutineScope { albums.map { async { client.album(it.id).song } }.awaitAll().flatten() }
+    val albums = client.artist(id).album.filter { it.isFiledUnder(id) }
+    val (playable, appearances) = withContext(Dispatchers.Default) {
+        val known = index?.hasArtist(id) == true || index?.songs?.any { it.creditsArtist(id) } == true
+        val ordered = sortAlbums(artistPlayAlbums(albums, settings.state.value.libraryOnly, known), SortList.ArtistAlbums.default)
+        ordered to index?.let { librarySongsOfArtist(it, id, emptyList()) }.orEmpty()
+    }
+    val owned = coroutineScope { playable.map { async { client.album(it.id).song } }.awaitAll().flatten() }
+    return (owned + appearances).distinctBy { it.id }
 }
 
 suspend fun AppState.playlistSongs(id: String): List<Song> = connection?.client?.playlist(id)?.entry.orEmpty()

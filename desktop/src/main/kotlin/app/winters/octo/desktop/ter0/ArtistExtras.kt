@@ -37,7 +37,7 @@ import kotlinx.serialization.Serializable
 // How an artist's Popular songs are picked: Last.fm's ranking (what
 // Navidrome's top songs give), the listener's own plays, or both together.
 @Serializable
-enum class PopularMix(val label: String) { Mixed("Mixed"), Personal("Yours"), Community("Last.fm") }
+enum class PopularMix(val label: String) { Mixed("Mixed"), Personal("Yours"), Community("Last.fm"), ListenBrainz("ListenBrainz") }
 
 // Up to `count` songs: Community keeps Last.fm's order; Personal ranks the
 // artist's songs by plays here; Mixed gives each song half its place in
@@ -46,7 +46,7 @@ enum class PopularMix(val label: String) { Mixed("Mixed"), Personal("Yours"), Co
 fun popularSongs(mix: PopularMix, community: List<Song>, own: List<Song>, count: Int = 10): List<Song> {
     val played = own.filter { (it.playCount ?: 0L) > 0L }.sortedByDescending { it.playCount ?: 0L }
     return when (mix) {
-        PopularMix.Community -> community.take(count)
+        PopularMix.Community, PopularMix.ListenBrainz -> community.take(count)
         PopularMix.Personal -> played.take(count)
         PopularMix.Mixed -> {
             if (community.isEmpty()) return played.take(count)
@@ -67,10 +67,11 @@ fun popularSongs(mix: PopularMix, community: List<Song>, own: List<Song>, count:
 
 // Popular's title, with the way it picks beside it.
 @Composable
-fun PopularTitle(action: String?, onAction: () -> Unit) {
+fun PopularTitle(action: String?, mix: PopularMix, listenBrainz: Boolean, onAction: () -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.L)) {
         Box(Modifier.weight(1f)) { GroupTitle("Popular", action = action, onAction = onAction) }
-        GlazeSegments(PopularMix.entries, Ter0Settings.popularMix, { it.label }, { Ter0Settings.popularMix(it) })
+        val choices = if (listenBrainz) PopularMix.entries else PopularMix.entries - PopularMix.ListenBrainz
+        GlazeSegments(choices, mix, { it.label }, { Ter0Settings.popularMix(it) })
     }
 }
 

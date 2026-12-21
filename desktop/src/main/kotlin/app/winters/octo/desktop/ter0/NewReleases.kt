@@ -41,8 +41,10 @@ fun releasedOn(album: Album): Triple<Int, Int, Int> {
     val date = album.releaseDate?.takeIf { (it.year ?: 0) > 0 } ?: album.originalReleaseDate?.takeIf { (it.year ?: 0) > 0 }
     val fromApi = if (date != null) Triple(date.year ?: 0, date.month ?: 0, date.day ?: 0) else Triple(album.year ?: 0, 0, 0)
     // Only the year: Navidrome's own record may know more (an album with just a DATE tag).
-    if (fromApi.second > 0) return fromApi
-    return AlbumDates.of(album.id)?.takeIf { it.first > 0 } ?: fromApi
+    if (fromApi.second in 1..12) return fromApi
+    return AlbumDates.of(album.id)?.takeIf { native ->
+        fromApi.first <= 0 || (native.first == fromApi.first && native.second in 1..12)
+    } ?: fromApi
 }
 
 // Navidrome's own dates for the albums (NavidromeNative.albumDates), read
@@ -56,10 +58,11 @@ object AlbumDates {
     @Composable
     fun Follow(app: AppState) {
         if (!Brand.NEW_RELEASES) return
-        val client = app.connection?.client ?: return
+        val client = app.connection?.client
         val ready = app.library?.state?.collectAsState()?.value is LibraryState.Ready
+        LaunchedEffect(client) { dates = emptyMap() }
         LaunchedEffect(client, ready) {
-            client.albumDates()?.let { dates = it }
+            client?.albumDates()?.let { dates = it }
         }
     }
 }

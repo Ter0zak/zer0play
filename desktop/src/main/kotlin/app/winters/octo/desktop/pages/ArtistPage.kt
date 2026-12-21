@@ -1,6 +1,11 @@
 package app.winters.octo.desktop.pages
 
 import app.winters.octo.desktop.ter0.FanCard
+import app.winters.octo.desktop.ter0.AlbumDates
+import app.winters.octo.desktop.ter0.ArtistCommunity
+import app.winters.octo.desktop.ter0.ArtistMetadata
+import app.winters.octo.desktop.ter0.ChartEntry
+import app.winters.octo.desktop.ter0.artistMbid
 import app.winters.octo.desktop.ter0.rememberCoverTint
 import app.winters.octo.desktop.ter0.AudioMuseMixButton
 import app.winters.octo.desktop.ter0.RatingStars
@@ -22,6 +27,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
@@ -63,6 +70,8 @@ import app.winters.octo.desktop.setArtistRating
 import app.winters.octo.desktop.library.LocalCovers
 import app.winters.octo.desktop.library.SongColumn
 import app.winters.octo.desktop.library.appearsOn
+import app.winters.octo.desktop.library.isFiledUnder
+import app.winters.octo.desktop.library.creditsArtist
 import app.winters.octo.covers.coverBucket
 import app.winters.octo.desktop.library.coverRequest
 import app.winters.octo.desktop.library.librarySongs
@@ -174,7 +183,8 @@ private suspend fun loadArtist(connection: Connection, id: String): ArtistView {
     return ArtistView(
         name = artist.name,
         coverArt = artist.coverArt,
-        albums = sortAlbums(artist.album, SortList.ArtistAlbums.default),
+        albums = artist.album.filter { it.isFiledUnder(id) },
+        musicBrainz = artist.musicBrainzId,
         top = emptyList(),
         similar = emptyList(),
         picture = null,
@@ -224,37 +234,72 @@ private fun ArtistBody(app: AppState, visit: Visit, id: String, fallbackName: St
     val settings by app.settings.state.collectAsState()
     val topOutside = rememberOutside(app, extras.top)
     val top = remember(extras.top, topOutside, settings.libraryOnly) { librarySongs(extras.top, topOutside, settings.libraryOnly) }
+    val dates = AlbumDates.dates
+    val albums = remember(artist.albums, dates) { sortAlbums(artist.albums, SortList.ArtistAlbums.default) }
     val own = remember(artist) { artist.albums.mapTo(HashSet()) { it.id } }
     // What the page counts and plays (the library's albums, or an online
     // artist's), and what its shelves show (outside albums marked).
     // The library decides whether it knows the artist, not the albums' marks.
-    val known = index?.hasArtist(id) == true
-    val playAlbums = remember(artist, settings.libraryOnly, known) { artistPlayAlbums(artist.albums, settings.libraryOnly, known) }
-    val shelfAlbums = remember(artist, settings.libraryOnly) { shelfAlbumsOf(artist.albums, settings.libraryOnly) }
+    val hasCredits by produceState(false, index, id) {
+        value = withContext(Dispatchers.Default) { index?.songs?.any { it.creditsArtist(id) } == true }
+    }
+    val known = index?.hasArtist(id) == true || hasCredits
+    val playAlbums = remember(albums, settings.libraryOnly, known) { artistPlayAlbums(albums, settings.libraryOnly, known) }
+    val shelfAlbums = remember(albums, settings.libraryOnly) { shelfAlbumsOf(albums, settings.libraryOnly) }
     // Albums by others they are on, from the library's songs, worked out
     // away from the window's thread.
-    val appears by produceState(emptyList<Album>(), index, id) {
+    val appears by produceState(emptyList<Album>(), index, id, own, dates) {
         value = index?.let { withContext(Dispatchers.Default) { appearsOn(it, id, own) } }.orEmpty()
     }
     val condensed = Brand.CONDENSE_RELEASES && Ter0Settings.condenseReleases
     val groups = remember(shelfAlbums, appears, known, condensed) { artistShelves(shelfAlbums, appears, own, known).let { if (condensed) condenseShelves(it) else it } }
     val scope = rememberCoroutineScope()
-    // ter0music: Popular from Last.fm's ranking and the plays here (ArtistExtras.kt).
-    val ownSongs by produceState(emptyList<Song>(), index, id, playAlbums) {
-        value = if (Brand.ARTIST_EXTRAS) index?.let { withContext(Dispatchers.Default) { librarySongsOfArtist(it, id, playAlbums) } }.orEmpty() else emptyList()
+    val ownSongs by produceState(emptyList<Song>(), index, id, playAlbums, dates) {
+        value = index?.let { withContext(Dispatchers.Default) { librarySongsOfArtist(it, id, playAlbums) } }.orEmpty()
     }
-    val mix = Ter0Settings.popularMix
-    val popular = if (Brand.ARTIST_EXTRAS) remember(top, ownSongs, mix) { popularSongs(mix, top, ownSongs) } else top
+    val personalSongs = remember(ownSongs, id, name) {
+        ownSongs.filter { song ->
+            song.creditsArtist(id) ||
+                (song.artistId.isNullOrBlank() && song.artists.none { it.id.isNotBlank() } &&
+                    (song.artist.isNullOrBlank() || song.artist.equals(name, ignoreCase = true)))
+        }
+    }
+    val hasAllSongs = playAlbums.isNotEmpty() || ownSongs.isNotEmpty()
+    val communityEnabled = Brand.ARTIST_EXTRAS && Ter0Settings.artistCommunity
+    val mbid = artist.musicBrainz.artistMbid() ?: index?.artists?.firstOrNull { it.id == id }?.musicBrainzId.artistMbid()
+    val choice = Ter0Settings.popularMix
+    val mix = if (!communityEnabled && choice == PopularMix.ListenBrainz) PopularMix.Mixed else choice
+    val communitySelected = mix == PopularMix.ListenBrainz
+    var community by remember(mbid, communityEnabled) { mutableStateOf<List<ChartEntry>?>(null) }
+    var metadata by remember(mbid, communityEnabled) { mutableStateOf<ArtistMetadata?>(null) }
+    LaunchedEffect(mbid, communityEnabled) {
+        if (communityEnabled && mbid != null) metadata = ArtistCommunity.metadata(mbid)
+    }
+    LaunchedEffect(mbid, communitySelected) {
+        if (communitySelected && mbid != null && community == null) community = ArtistCommunity.recordings(mbid)
+    }
+    val communityRows by produceState(emptyList<Pair<ChartEntry, Song?>>(), community, index) {
+        value = withContext(Dispatchers.Default) {
+            community.orEmpty().map { entry -> entry to index?.chartLibrary?.listenBrainzSong(entry) }
+        }
+    }
+    val shownCommunity = if (settings.libraryOnly) communityRows.filter { it.second != null } else communityRows
+    val popular = when {
+        communitySelected -> shownCommunity.mapNotNull { it.second }.distinctBy { it.id }
+        Brand.ARTIST_EXTRAS -> remember(top, personalSongs, mix) { popularSongs(mix, top, personalSongs) }
+        else -> top
+    }
     val aboutAtFoot = Brand.ARTIST_EXTRAS
     val similarTitle = if (Brand.ARTIST_EXTRAS) "Fans also like" else "Similar artists"
     // ter0music: room for 8 before "Show all".
     val topShown = if (Brand.ARTIST_EXTRAS) 8 else TOP_SHOWN
     // Every song, read once the foot of the page is reached: from the
     // library when it has been read, else album by album from the server.
-    var all by remember(id) { mutableStateOf<Load<List<Song>>?>(null) }
-    suspend fun everySong(): List<Song> = when (val ready = all) {
+    val showPopular = popular.isNotEmpty() || (Brand.ARTIST_EXTRAS && (top.isNotEmpty() || ownSongs.isNotEmpty() || communityEnabled))
+    var all by remember(connection, id, playAlbums) { mutableStateOf<Load<List<Song>>?>(null) }
+    suspend fun everySong(): List<Song> = if (ownSongs.isNotEmpty()) ownSongs else when (val ready = all) {
         is Load.Ready -> ready.data
-        else -> index?.let { withContext(Dispatchers.Default) { librarySongsOfArtist(it, id, playAlbums) } }?.takeIf { it.isNotEmpty() } ?: app.artistSongs(id)
+        else -> app.artistSongs(id)
     }
     fun readAll() {
         if (all is Load.Loading || all is Load.Ready) return
@@ -275,7 +320,7 @@ private fun ArtistBody(app: AppState, visit: Visit, id: String, fallbackName: St
         }
         scope.launch {
             val songs = try {
-                if (playAlbums.isEmpty()) ranked else everySong()
+                if (hasAllSongs) everySong() else ranked
             } catch (e: SubsonicException) {
                 emptyList()
             }
@@ -295,10 +340,10 @@ private fun ArtistBody(app: AppState, visit: Visit, id: String, fallbackName: St
     fun jump(key: String) {
         spots[key]?.let { at -> scope.launch { if (still) list.scrollToItem(at) else list.animateScrollToItem(at) } }
     }
-    val original = (all as? Load.Ready)?.data.orEmpty()
+    val original = ownSongs.ifEmpty { (all as? Load.Ready)?.data.orEmpty() }
     val query = app.navigator.filterOf(visit)
     val songs = if (Brand.ARTIST_EXTRAS) rememberArtistSongs(app, original, query) else original
-    val songCount = playAlbums.sumOf { it.songCount }
+    val songCount = ownSongs.size.takeIf { it > 0 } ?: playAlbums.sumOf { it.songCount }
     BoxWithConstraints {
         val columns = cardColumns(maxWidth)
         val artistColumns = cardColumns(maxWidth, PageSize.ArtistCard)
@@ -315,7 +360,7 @@ private fun ArtistBody(app: AppState, visit: Visit, id: String, fallbackName: St
                 app.navigator.keepFilter(visit, query.copy(sort = QuerySort.of(order)))
             }) else null,
             empty = {
-                if (playAlbums.isNotEmpty()) when (val state = all) {
+                if (hasAllSongs) when (val state = if (ownSongs.isNotEmpty()) Load.Ready(ownSongs) else all) {
                     is Load.Failed -> NextStep("Couldn't read their songs", state.message, "Try again" to { all = null; readAll() })
                     is Load.Ready -> if (Brand.ARTIST_EXTRAS && query.filters) {
                         NextStep("No matching songs", null, "Clear search" to { app.navigator.keepFilter(visit, query.cleared()) })
@@ -350,24 +395,26 @@ private fun ArtistBody(app: AppState, visit: Visit, id: String, fallbackName: St
                         )
                     },
                     tint = rememberCoverTint(artist.coverArt ?: playAlbums.firstOrNull()?.coverArt),
-                    facts = artistFacts(artist.albums, settings.libraryOnly, known),
+                    facts = if (playAlbums.isEmpty() && ownSongs.isNotEmpty()) {
+                        listOf(Fact(songsLine(ownSongs.size, ownSongs.sumOf { it.duration })))
+                    } else artistFacts(albums, settings.libraryOnly, known),
                     control = {
                         JumpLinks(
                             app,
                             buildList {
-                                if (popular.isNotEmpty()) add((if (Brand.ARTIST_EXTRAS) "Popular" else "Top songs") to { jump("top-title") })
+                                if (showPopular) add((if (Brand.ARTIST_EXTRAS) "Popular" else "Top songs") to { jump("top-title") })
                                 // The shelves found online share one link, to the first of them.
                                 groups.filterNot { it.outside }.forEach { shelf -> add(shelf.title to { jump("group-${shelf.key}") }) }
                                 groups.firstOrNull { it.outside }?.let { first -> add("Not in your library" to { jump("group-${first.key}") }) }
                                 if (extras.similar.isNotEmpty()) add(similarTitle to { jump("similar-title") })
-                                if (aboutAtFoot && extras.about != null) add("About" to { jump("about-title") })
-                                if (playAlbums.isNotEmpty()) add("All songs" to { jump("all-title") })
+                                if (aboutAtFoot && (extras.about != null || metadata != null)) add("About" to { jump("about-title") })
+                                if (hasAllSongs) add("All songs" to { jump("all-title") })
                             },
                         )
                     },
                     aside = extras.about?.takeIf { besideName && !aboutAtFoot }?.let { about -> { Biography(about, beside = true) } },
                 ) {
-                    PlayAndShuffle({ playAll(false) }, { playAll(true) }, enabled = playAlbums.isNotEmpty() || ranked.isNotEmpty())
+                    PlayAndShuffle({ playAll(false) }, { playAll(true) }, enabled = hasAllSongs || ranked.isNotEmpty())
                     val starred = app.isArtistStarred(id, artistStarred)
                     val heartLit = starred && System.getProperty("ter0.upstreamLook") != "true"
                     HeaderIcon(
@@ -409,24 +456,44 @@ private fun ArtistBody(app: AppState, visit: Visit, id: String, fallbackName: St
                 }
             }
             extras.about?.takeIf { !besideName && !aboutAtFoot }?.let { about -> page.item("about") { Biography(about) } }
-            if (popular.isNotEmpty() || (Brand.ARTIST_EXTRAS && (top.isNotEmpty() || ownSongs.isNotEmpty()))) {
+            if (showPopular) {
+                val topCount = if (communitySelected) shownCommunity.size else popular.size
                 val action = when {
-                    popular.size <= topShown -> null
+                    topCount <= topShown -> null
                     topAll -> "Show fewer"
-                    else -> "Show all ${popular.size}"
+                    else -> "Show all $topCount"
                 }
                 page.item("top-title") {
-                    if (Brand.ARTIST_EXTRAS) PopularTitle(action) { topAll = !topAll } else GroupTitle("Top songs", action = action) { topAll = !topAll }
+                    if (Brand.ARTIST_EXTRAS) {
+                        PopularTitle(action, mix, communityEnabled) { topAll = !topAll }
+                    } else GroupTitle("Top songs", action = action) { topAll = !topAll }
                 }
                 page.item("top") {
-                    if (popular.isEmpty()) {
-                        Txt(if (Ter0Settings.popularMix == PopularMix.Community) "Last.fm has no ranking for them." else "Nothing of theirs played here yet.", DesktopType.body, OctoColors.TextMuted, Modifier.padding(bottom = Space.L))
-                    } else {
-                        TopSongs(app, if (topAll) popular else popular.take(topShown))
+                    when {
+                        communitySelected -> {
+                            val message = when {
+                                mbid == null -> "This artist has no MusicBrainz ID in the library."
+                                community == null -> "Reading ListenBrainz community rankings…"
+                                shownCommunity.isEmpty() && settings.libraryOnly && !community.isNullOrEmpty() ->
+                                    "None of these ListenBrainz recordings matched your library."
+                                shownCommunity.isEmpty() -> "No ListenBrainz community ranking available."
+                                else -> null
+                            }
+                            if (message != null) {
+                                Txt(message, DesktopType.body, OctoColors.TextMuted, Modifier.padding(bottom = Space.L))
+                            } else {
+                                CommunitySongs(app, if (topAll) shownCommunity else shownCommunity.take(topShown), popular)
+                            }
+                        }
+                        popular.isEmpty() -> {
+                            val message = if (mix == PopularMix.Community) "Last.fm has no ranking for them." else "Nothing of theirs played here yet."
+                            Txt(message, DesktopType.body, OctoColors.TextMuted, Modifier.padding(bottom = Space.L))
+                        }
+                        else -> TopSongs(app, if (topAll) popular else popular.take(topShown))
                     }
                 }
             }
-            if (groups.isEmpty()) {
+            if (groups.isEmpty() && !hasAllSongs) {
                 page.item("no-albums") {
                     NextStep(
                         "No albums by $name on this server",
@@ -477,18 +544,24 @@ private fun ArtistBody(app: AppState, visit: Visit, id: String, fallbackName: St
                 page.cards("similar", if (similarAll) extras.similar else extras.similar.take(artistColumns), artistColumns) { if (Brand.ARTIST_EXTRAS) FanCard(app, it, knownArtists) else ArtistCard(app, it) }
             }
             val aboutText = extras.about
-            if (aboutAtFoot && aboutText != null) {
+            val details = metadata
+            val links = artistLinks(name, extras.lastFm, mbid ?: extras.musicBrainz)
+            if (aboutAtFoot && (aboutText != null || details != null)) {
                 page.item("about-title") { GroupTitle("About") }
                 page.item("about") {
                     Column {
-                        Biography(aboutText)
-                        ArtistLinks(app, artistLinks(name, extras.lastFm, extras.musicBrainz))
+                        aboutText?.let { Biography(it) }
+                        if (details != null) {
+                            val facts = listOfNotNull(details.description) + details.details
+                            Txt("MusicBrainz · " + facts.joinToString(" · "), DesktopType.body, OctoColors.TextMuted)
+                        }
+                        ArtistLinks(app, links)
                     }
                 }
             } else if (aboutAtFoot) {
-                page.item("about-links") { ArtistLinks(app, artistLinks(name, extras.lastFm, extras.musicBrainz)) }
+                page.item("about-links") { ArtistLinks(app, links) }
             }
-            if (playAlbums.isNotEmpty()) page.item("all-title") {
+            if (hasAllSongs) page.item("all-title") {
                 if (Brand.ARTIST_EXTRAS) {
                     ArtistSongHeading(query, songs.size, if (all is Load.Ready) original.size else songCount) {
                         app.navigator.keepFilter(visit, it)
@@ -509,6 +582,22 @@ internal fun artistFacts(albums: List<Album>, libraryOnly: Boolean, known: Boole
         counted.size.takeIf { it > 0 }?.let { Fact(if (it == 1) "1 album" else "$it albums") },
         songCount.takeIf { it > 0 }?.let { Fact(songsLine(it, counted.sumOf { album -> album.duration })) },
     )
+}
+
+@Composable
+private fun CommunitySongs(app: AppState, rows: List<Pair<ChartEntry, Song?>>, playable: List<Song>) {
+    for ((entry, song) in rows) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f)) {
+                TextAction(entry.name, {
+                    if (song != null) app.play(playable, start = playable.indexOf(song))
+                    else if (entry.url != null) app.openUrl(entry.url)
+                })
+            }
+            val location = if (song == null) " · Outside library" else ""
+            Txt("%,d community listens%s".format(entry.plays, location), DesktopType.body, OctoColors.TextMuted)
+        }
+    }
 }
 
 // Their most played songs as a small table of their own, as tall as its

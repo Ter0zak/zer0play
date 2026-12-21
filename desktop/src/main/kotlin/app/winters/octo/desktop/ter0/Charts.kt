@@ -1,6 +1,7 @@
 package app.winters.octo.desktop.ter0
 
 import app.winters.octo.catalog.SongIdentity
+import app.winters.octo.catalog.SongTitle
 import app.winters.octo.catalog.searchKey
 import app.winters.octo.desktop.library.LibraryIndex
 import app.winters.octo.desktop.nav.Page
@@ -34,6 +35,18 @@ internal fun chartArtistNames(index: LibraryIndex): Map<String, String> {
 internal fun chartKey(text: String) = searchKey(SongIdentity.fold(text))
 
 private val albumSuffix = Regex(""" - (?:the )?\d+(?:st|nd|rd|th) (?:mini |full )?album$""")
+private val languageVersion = Regex(
+    """[ (\[](japanese|korean|english|chinese|mandarin|thai|spanish|french)\s+(?:version|ver\.?)\s*[)\]]?$""",
+    RegexOption.IGNORE_CASE,
+)
+
+private fun recordingVersions(title: SongTitle): Set<String> {
+    val versions = SongIdentity.distinctVersions(title)
+    val language = languageVersion.find(SongIdentity.fold(title.raw))?.groupValues?.get(1)?.lowercase()
+    return if (language == null) versions else (versions - "version") + language
+}
+
+private fun recordingVersions(title: String) = recordingVersions(SongIdentity.parseTitle(title))
 
 internal class ChartLibrary(index: LibraryIndex) {
     val averageDurationMs by lazy {
@@ -49,6 +62,22 @@ internal class ChartLibrary(index: LibraryIndex) {
     private val releases = index.albums.associate { it.id to it.musicBrainzId.identifier() }
     private val songsById = index.songs.groupBy { it.musicBrainzId.identifier() }
     private val songsByTitle = index.songs.groupBy { chartKey(it.title) }
+    private val songsByTitleAlias by lazy {
+        val byName = HashMap<String, MutableList<Song>>()
+        for (song in index.songs) {
+            for (key in recordingNames(song.title)) byName.getOrPut(key, ::ArrayList).add(song)
+        }
+        byName
+    }
+
+    private fun recordingNames(title: String): Set<String> {
+        val exact = SongIdentity.key(title)
+        if (title.none { it == '(' || it == '[' || it == '（' || it == '［' }) return setOf(exact)
+        val parsed = SongIdentity.parseTitle(title)
+        return if (recordingVersions(parsed).isEmpty() && parsed.extras.size == 1) {
+            setOf(exact, parsed.key, parsed.extras.single()).filterTo(HashSet()) { it.isNotBlank() }
+        } else setOf(exact)
+    }
 
     private fun namedArtists(name: String, lastFm: Boolean): List<Artist> {
         val matches = artistsByName[name].orEmpty()
@@ -83,6 +112,39 @@ internal class ChartLibrary(index: LibraryIndex) {
         }
         return candidates.firstOrNull { release != null && releases[it.albumId] == release }
             ?: candidates.takeIf { rows -> rows.mapNotNull { it.musicBrainzId.identifier() }.distinct().size <= 1 }?.firstOrNull()
+    }
+
+    fun listenBrainzSong(e: ChartEntry): Song? {
+        val release = e.releaseId.identifier()
+        val versions = recordingVersions(e.name)
+        val recordings = e.mbid.identifier()?.let(songsById::get).orEmpty().filter {
+            recordingVersions(it.title) == versions
+        }
+        recordings.firstOrNull { release != null && releases[it.albumId] == release }?.let { return it }
+        recordings.firstOrNull()?.let { return it }
+
+        val titleKey = SongIdentity.key(e.name)
+        val namesakes = recordingNames(e.name)
+        val candidates = namesakes.flatMap { songsByTitleAlias[it].orEmpty() }.distinctBy { it.id }
+            .filter { song ->
+                val ids = listOfNotNull(song.artistId) + song.artists.map { it.id }
+                val names = song.artists.map { it.name } + listOfNotNull(song.displayArtist)
+                (SongIdentity.key(song.title) in namesakes || titleKey in recordingNames(song.title)) &&
+                    agrees(e, song.artist, ids, names, lastFm = true) &&
+                    recordingVersions(song.title) == versions
+            }
+        val onRelease = candidates.filter { release != null && releases[it.albumId] == release }
+        return onRelease.singleOrNull() ?: candidates.singleOrNull()
+    }
+
+    fun listenBrainzAlbum(e: ChartEntry): Album? {
+        val title = chartKey(e.name).replace(albumSuffix, "")
+        val releases = e.mbid.identifier()?.let(albumsById::get).orEmpty()
+        val release = releases.firstOrNull { chartKey(it.name).replace(albumSuffix, "") == title }
+        return release ?: album(e.copy(mbid = null), lastFm = true)
+            ?: title.takeIf { it.isNotBlank() && it != chartKey(e.name) }?.let {
+                album(e.copy(name = it, mbid = null), lastFm = true)
+            } ?: releases.singleOrNull()?.takeIf { e.artist.isBlank() }
     }
 
     fun album(e: ChartEntry, lastFm: Boolean = false): Album? {
@@ -128,25 +190,12 @@ internal fun chartView(
                 open = here?.let { Page.Artist(it.id, it.name) }, url = e.url.takeIf { here == null }, mbid = e.mbid)
         },
         topAlbums = albums.take(count).map { e ->
-            // Different editions can have different release IDs. Require a
-            // unique title and matching performer before opening another edition.
-            val here = match(e, library::album) ?: if (!lastFm) {
-                val title = chartKey(e.name)
-                val short = title.replace(albumSuffix, "")
-                library.album(e.copy(mbid = null), lastFm = true)
-                    ?: short.takeIf { it.isNotBlank() && it != title }?.let {
-                        library.album(e.copy(name = it, mbid = null), lastFm = true)
-                    }
-            } else null
+            val here = if (lastFm) match(e, library::album) else library.listenBrainzAlbum(e)
             StatItem(e.name, e.label(here != null), here?.coverArt, e.plays,
                 open = here?.let { Page.Album(it.id) }, url = e.url.takeIf { here == null }, mbid = e.mbid)
         },
         topSongs = tracks.take(count).map { e ->
-            val here = match(e, library::song) ?: if (!lastFm && e.mbid != null) {
-                // ListenBrainz can map an imported listen to a different recording.
-                // Keep the credited artist IDs and require an unambiguous title.
-                library.song(e.copy(mbid = null), lastFm = true)
-            } else null
+            val here = if (lastFm) match(e, library::song) else library.listenBrainzSong(e)
             StatItem(e.name, e.label(here != null), here?.coverArt, e.plays,
                 song = here, url = e.url.takeIf { here == null }, mbid = e.mbid)
         },

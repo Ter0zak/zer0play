@@ -1,5 +1,7 @@
 package app.winters.octo.desktop.pages
 
+import app.winters.octo.desktop.ter0.AlbumDates
+
 import app.winters.octo.desktop.ter0.Brand
 import app.winters.octo.desktop.ter0.FavouritesHeader
 import app.winters.octo.desktop.ter0.playCoverResult
@@ -180,7 +182,7 @@ fun AlbumsPage(app: AppState, visit: Visit) {
     val grid = rememberGridState(app.navigator, visit)
     WithLibrary(app) { index ->
         val order = app.albumOrder
-        val albums = remember(index, order) { sortAlbums(index.albums, order) }
+        val albums = remember(index, order, AlbumDates.dates) { sortAlbums(index.albums, order) }
         LazyVerticalGrid(GridCells.Adaptive(GridCard), Modifier.scrollbar(grid, LocalBottomRoom.current), state = grid, contentPadding = pagePadding(LocalBottomRoom.current)) {
             header {
                 PageHeader("Albums", detail = countText(albums.size, "album"), control = { SortButton(app, SortList.Albums, order, app::sortAlbums) })

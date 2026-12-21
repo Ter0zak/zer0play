@@ -221,6 +221,7 @@ data class ArtistWithAlbums(
     val albumCount: Int = 0,
     val album: List<Album> = emptyList(),
     val userRating: Int? = null,
+    val musicBrainzId: String? = null,
 )
 
 @Serializable
