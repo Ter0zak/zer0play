@@ -331,7 +331,7 @@ private fun ArtistCircles(library: List<ArtistEntity>, online: List<OnlineArtist
             ArtistCircle(artist) { onOpen(ArtistRoute(artist.id)) }
         }
         items(online, key = { "online:${it.id}" }) { artist ->
-            ArtistCircle(artist) { onOpen(OnlineArtistRoute(artist.id)) }
+            ArtistCircle(artist) { onOpen(OnlineArtistRoute(artist.id, artist.name)) }
         }
     }
 }
@@ -346,7 +346,7 @@ private fun LazyListScope.oneKind(shown: Shown, filter: SearchFilter) {
         SearchFilter.Artists -> {
             items(found.artists, key = { it.id }) { artist -> ArtistRow(artist) { shown.onOpen(ArtistRoute(artist.id)) } }
             val online = finds?.artists.orEmpty()
-            items(online, key = { "online:${it.id}" }) { artist -> ArtistRow(artist) { shown.onOpen(OnlineArtistRoute(artist.id)) } }
+            items(online, key = { "online:${it.id}" }) { artist -> ArtistRow(artist) { shown.onOpen(OnlineArtistRoute(artist.id, artist.name)) } }
             outsideRows(shown, shown.look(online.size), "artists", emptyList())
         }
         SearchFilter.Albums -> {

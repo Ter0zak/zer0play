@@ -96,10 +96,10 @@ interface CatalogDao {
     @Query(
         """
         SELECT t.* FROM track t
-        WHERE EXISTS (
-            SELECT 1 FROM source_track st WHERE st.mergedId = t.id AND st.sourceId = :sourceId
-              AND (st.artistId = :artistId
-                OR instr(char(10) || lower(st.artists) || char(10), char(10) || lower(:name) || char(10)) > 0)
+        WHERE t.id IN (
+            SELECT st.mergedId FROM source_track st WHERE st.sourceId = :sourceId
+              AND ((:artistId != '' AND st.artistId = :artistId)
+                OR (:name != '' AND instr(char(10) || lower(st.artists) || char(10), char(10) || lower(:name) || char(10)) > 0))
         )
         ORDER BY t.albumId, t.albumOrder, t.id
         """,

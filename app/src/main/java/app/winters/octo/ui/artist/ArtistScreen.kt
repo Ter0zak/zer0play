@@ -556,7 +556,7 @@ private fun SimilarRow(similar: List<SimilarArtist>, onOpen: (NavKey) -> Unit) {
     ) {
         items(similar, key = { it.libraryId ?: "online:${it.serverId}" }) { other ->
             ArtistCircle(OnlineArtist(other.serverId, other.name, 0, other.artwork), outside = other.libraryId == null) {
-                onOpen(other.libraryId?.let(::ArtistRoute) ?: OnlineArtistRoute(other.serverId))
+                onOpen(other.libraryId?.let(::ArtistRoute) ?: OnlineArtistRoute(other.serverId, other.name))
             }
         }
     }

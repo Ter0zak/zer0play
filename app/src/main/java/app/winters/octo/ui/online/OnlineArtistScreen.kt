@@ -39,7 +39,9 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 @HiltViewModel(assistedFactory = OnlineArtistViewModel.Factory::class)
 class OnlineArtistViewModel @AssistedInject constructor(
@@ -51,13 +53,23 @@ class OnlineArtistViewModel @AssistedInject constructor(
     private val _page = MutableStateFlow<LoadState<OnlineArtistPage>>(LoadState.Loading)
     val page: StateFlow<LoadState<OnlineArtistPage>> = _page.asStateFlow()
 
+    private var loading: Job? = null
+
     init {
         reload()
     }
 
     fun reload() {
+        loading?.cancel()
         _page.value = LoadState.Loading
-        viewModelScope.launch { _page.value = loadOnline { if (creditedName != null) discovery.creditedArtist(creditedName) else discovery.artist(id, resolveLocal = true) } }
+        loading = viewModelScope.launch {
+            _page.value = withTimeoutOrNull(8_000) {
+                loadOnline {
+                    if (creditedName != null) discovery.creditedArtist(creditedName, id)
+                    else discovery.artist(id, resolveLocal = true)
+                }
+            } ?: LoadState.Failed("Loading this artist took too long. Try again.")
+        }
     }
 
     fun play(found: OnlineArtistPage, index: Int = 0, shuffle: Boolean = false) {

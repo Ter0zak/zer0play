@@ -345,33 +345,40 @@ class Discovery @Inject constructor(
 
     suspend fun artist(id: String, resolveLocal: Boolean = false): OnlineArtistPage? {
         val (client, sourceId) = server() ?: return null
+        val scopedId = "$sourceId:$id"
+        if (resolveLocal) catalog.artistsWithIds(listOf(scopedId)).firstOrNull()?.let { local ->
+            return OnlineArtistPage(OnlineArtist(id, local.name, local.albumCount, local.artwork), emptyList(), local.id)
+        }
         val artist = client.artist(id)
-        val scopedId = "$sourceId:${artist.id}"
-        val localId = if (resolveLocal) {
-            catalog.artistsWithIds(listOf(scopedId)).firstOrNull()?.id
-                ?: catalog.artistsWithKeys(listOf(searchKey(artist.name)))
-                    .singleOrNull { matchKey(it.name) == matchKey(artist.name) }?.id
-        } else null
-        val credited = if (resolveLocal && localId == null && artist.name.isNotBlank()) {
+        val local = if (resolveLocal) libraryArtistByName(artist.name) else null
+        val credited = if (resolveLocal && local == null && artist.name.isNotBlank()) {
             catalog.creditedServerTracks(sourceId, scopedId, artist.name)
         } else emptyList()
         return OnlineArtistPage(
             OnlineArtist(artist.id, artist.name, artist.albumCount, onlineArtwork(sourceId, artist.coverArt)),
-            artist.album.map { it.toOnline(sourceId) }, localId, credited,
+            artist.album.map { it.toOnline(sourceId) }, local?.id, credited,
         )
     }
 
-    suspend fun creditedArtist(name: String): OnlineArtistPage? {
-        val (client, sourceId) = server() ?: return null
-        val local = catalog.artistsWithKeys(listOf(searchKey(name)))
-            .singleOrNull { matchKey(it.name) == matchKey(name) }
-        if (local != null) return OnlineArtistPage(OnlineArtist("", local.name, local.albumCount, local.artwork), emptyList(), local.id)
-        val credited = catalog.creditedServerTracks(sourceId, "", name)
-        if (credited.isNotEmpty()) return OnlineArtistPage(OnlineArtist("", name, 0, null), emptyList(), credited = credited)
+    suspend fun creditedArtist(name: String, id: String = ""): OnlineArtistPage? {
+        val server = server()
+        val source = server?.second
+        val scopedId = if (source != null && id.isNotBlank()) "$source:$id" else ""
+        val exact = if (scopedId.isEmpty()) null else catalog.artistsWithIds(listOf(scopedId)).firstOrNull()
+        val local = exact ?: libraryArtistByName(name)
+        if (local != null) return OnlineArtistPage(OnlineArtist(id, local.name, local.albumCount, local.artwork), emptyList(), local.id)
+
+        val (client, sourceId) = server ?: return null
+        val credited = catalog.creditedServerTracks(sourceId, scopedId, name)
+        if (credited.isNotEmpty()) return OnlineArtistPage(OnlineArtist(id, name, 0, null), emptyList(), credited = credited)
+        if (id.isNotBlank()) return artist(id, resolveLocal = true)
         val found = client.search(name, artists = 8, albums = 0, songs = 0).artist
             .singleOrNull { matchKey(it.name) == matchKey(name) } ?: return null
         return artist(found.id, resolveLocal = true)
     }
+
+    private suspend fun libraryArtistByName(name: String) = catalog.artistsWithKeys(listOf(searchKey(name)))
+        .singleOrNull { matchKey(it.name) == matchKey(name) }
 
     // Songs from the signed-in server as the app shows them, in the order
     // sent. Nothing when no server is signed in.
