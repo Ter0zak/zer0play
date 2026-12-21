@@ -3,6 +3,15 @@
 The version shows in Settings > About. The middle number goes up for new
 features, the last one for fixes.
 
+## 1.5.8
+
+- ListenBrainz All time reuses completed counts, adds new listens and
+  resumes interrupted downloads during the same session. Refreshing the
+  current week, month or year reuses older cached days.
+- Charts match more library albums and songs across punctuation differences,
+  alternate recording IDs and numbered album subtitles. Artists sharing a
+  name now use numbers instead of MusicBrainz IDs in remote charts.
+
 ## 1.5.7
 
 - ListenBrainz reviews combine imported and tagged plays when the artist,
