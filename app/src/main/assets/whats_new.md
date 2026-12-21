@@ -1,3 +1,8 @@
+## 1.1.9
+
+- **Artist track credits & similar artists**: artist pages now include tracks where the artist is credited alongside other artists, and similar-artist links match library artists by ID first without duplicate or self entries.
+- **Retry all failed downloads**: added a **Retry all downloads** button on the Downloads screen whenever failed downloads are present so you can re-queue them together in one tap.
+
 ## 1.1.8
 
 - **Background offline downloads**: added a `dataSync` foreground service with a silent live progress notification so downloads keep running with the screen off even when music is paused.
