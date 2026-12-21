@@ -1,3 +1,8 @@
+## 1.2.1
+
+- Open credited artists from your local library and credited tracks before calling the server.
+- Named online artist links now pass the artist name hint for faster local matching, and slow server artist lookups time out after 8 seconds with a Retry option.
+
 ## 1.2.0
 
 - Tap individual credited artists in Now Playing, or choose one from **Go to artist** in a track’s long-press menu.
