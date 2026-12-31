@@ -1,5 +1,7 @@
 import org.gradle.language.jvm.tasks.ProcessResources
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
+import java.nio.file.Files
+import java.nio.file.attribute.PosixFilePermissions
 import java.security.MessageDigest
 import java.security.cert.CertificateFactory
 import java.util.Properties
@@ -618,6 +620,35 @@ if (putsSegmentHeap) {
     }
 }
 
+// Replace jpackage's native Linux ELF launcher with our POSIX sh launcher
+// (packaging/linux/launcher.sh) to avoid JDK-8380085, where LinuxLauncher.c
+// truncates large JvmlLauncherData buffers on pipe read and crashes in setenv().
+// The script reads lib/app/$brandName.cfg and execs lib/runtime/bin/$brandName.
+if (hostName.startsWith("linux")) {
+    val linuxLauncher = file("packaging/linux/launcher.sh")
+    tasks.withType<org.jetbrains.compose.desktop.application.tasks.AbstractJPackageTask>()
+        .matching { it.name == "createDistributable" || it.name == "createReleaseDistributable" }
+        .configureEach {
+            inputs.file(linuxLauncher)
+            doLast {
+                val appRoot = File(destinationDir.get().asFile, brandName)
+                val runtimeBin = File(appRoot, "lib/runtime/bin/$brandName")
+                if (!runtimeBin.isFile || !runtimeBin.canExecute()) {
+                    throw GradleException("Missing bundled JVM launcher at $runtimeBin")
+                }
+                val cfg = File(appRoot, "lib/app/$brandName.cfg")
+                if (!cfg.isFile || cfg.length() == 0L) {
+                    throw GradleException("Missing application config at $cfg")
+                }
+                val launcher = File(appRoot, "bin/$brandName")
+                if (launcher.exists()) launcher.setWritable(true)
+                linuxLauncher.copyTo(launcher, overwrite = true)
+                Files.setPosixFilePermissions(launcher.toPath(), PosixFilePermissions.fromString("rwxr-xr-x"))
+                logger.lifecycle("Installed POSIX launcher at ${launcher.path}")
+            }
+        }
+}
+
 // What the packed image must hold: the engine as a file in the resources
 // folder (and, on Windows, its PDB), and on Linux and Mac the engine still in
 // the jar. Run after each image task, reading the task's own output folder.
@@ -640,6 +671,20 @@ fun checkPackedImage(image: File) {
         val entry = "$jnaFolder/$engineLibrary"
         val kept = jars.any { jar -> ZipFile(jar).use { it.getEntry(entry) != null } }
         if (!kept) throw GradleException("No jar beside $resources keeps $entry, the fallback when the loose engine cannot load")
+    }
+    if (hostOs.startsWith("linux")) {
+        val launcher = File(image, "$brandName/bin/$brandName")
+        if (!launcher.isFile || !launcher.canExecute()) {
+            throw GradleException("The packed image has no executable launcher at $launcher")
+        }
+        val firstLine = launcher.useLines { it.firstOrNull().orEmpty() }
+        if (firstLine != "#!/bin/sh") {
+            throw GradleException("The Linux launcher at $launcher must be the POSIX sh launcher (JDK-8380085), not $firstLine")
+        }
+        val runtimeBin = File(image, "$brandName/lib/runtime/bin/$brandName")
+        if (!runtimeBin.isFile || !runtimeBin.canExecute()) {
+            throw GradleException("The packed image has no bundled JVM launcher at $runtimeBin")
+        }
     }
 }
 
@@ -697,7 +742,10 @@ val distrustedCertificates = layout.projectDirectory.file("security/distrusted-c
 // its launcher for the dump and takes it back. A JVM that cannot use the
 // archive starts without it, as before.
 tasks.withType<org.jetbrains.compose.desktop.application.tasks.AbstractJLinkTask>().configureEach {
+    val keepLinuxLauncher = hostName.startsWith("linux")
     inputs.file(distrustedCertificates)
+    inputs.property("keepLinuxLauncher", keepLinuxLauncher)
+    inputs.property("brandName", brandName)
     doLast {
         val runtime = destinationDir.get().asFile
         // The JDK's own blocklist: one SHA-256 per certificate, in uppercase
@@ -743,15 +791,23 @@ tasks.withType<org.jetbrains.compose.desktop.application.tasks.AbstractJLinkTask
             )
         }
         val exe = if (hostName.startsWith("windows")) "java.exe" else "java"
-        val lent = File(runtime, "bin/$exe")
+        // On Linux, keep a copy of the JDK's java executable in the bundled
+        // runtime named after the app ($brandName) so our POSIX launcher can
+        // exec it directly (avoiding jpackage's native ELF launcher, JDK-8380085)
+        // while keeping /proc/<pid>/comm as $brandName.
+        val lent = File(runtime, "bin/${if (keepLinuxLauncher) brandName else exe}")
         File(javaHome.get(), "bin/$exe").copyTo(lent, overwrite = true)
         try {
-            lent.setExecutable(true)
+            if (keepLinuxLauncher) {
+                Files.setPosixFilePermissions(lent.toPath(), PosixFilePermissions.fromString("rwxr-xr-x"))
+            } else {
+                lent.setExecutable(true)
+            }
             val dump = ProcessBuilder(lent.absolutePath, "-Xshare:dump").redirectErrorStream(true).start()
             val said = dump.inputStream.bufferedReader().readText()
             if (dump.waitFor() != 0) throw GradleException("The runtime's CDS archive could not be made:\n$said")
         } finally {
-            lent.delete()
+            if (!keepLinuxLauncher) lent.delete()
         }
     }
 }

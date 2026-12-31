@@ -3,6 +3,13 @@
 The version shows in Settings > About. The middle number goes up for new
 features, the last one for fixes.
 
+## 1.6.1
+
+- Fixed a Linux startup crash (`SIGSEGV` before launch after recent glibc
+  updates, OpenJDK JDK-8380085) by replacing the native `jpackage` launcher
+  with a direct POSIX shell launcher and keeping the bundled JVM binary at
+  `lib/runtime/bin/ter0music`.
+
 ## 1.6.0
 
 - Open each credited artist from the player or choose one under **Go to artist**

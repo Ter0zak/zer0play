@@ -99,8 +99,12 @@ jobs:
           chmod +x "$stage/install.sh"
           cp desktop/src/main/resources/ter0music-icon.svg "$stage/ter0music.svg"
           cp README.md CHANGELOG.md "$stage/"
-          if [ ! -x "$stage/ter0music/bin/ter0music" ] || [ ! -s "$stage/ter0music/lib/app/ter0music.cfg" ]; then
-            echo "::error::Built app image is missing bin/ter0music or lib/app/ter0music.cfg."
+          if [ ! -x "$stage/ter0music/bin/ter0music" ] || [ ! -s "$stage/ter0music/lib/app/ter0music.cfg" ] || [ ! -x "$stage/ter0music/lib/runtime/bin/ter0music" ]; then
+            echo "::error::Built app image is missing bin/ter0music, lib/runtime/bin/ter0music, or lib/app/ter0music.cfg."
+            exit 1
+          fi
+          if [ "$(head -n 1 "$stage/ter0music/bin/ter0music")" != "#!/bin/sh" ]; then
+            echo "::error::Expected POSIX sh launcher at bin/ter0music (JDK-8380085 fix)."
             exit 1
           fi
           image="desktop/build/compose/binaries/main/appimage/Octo-$VERSION-linux-x64.AppImage"
@@ -119,6 +123,7 @@ jobs:
             "$folder/README.md" \
             "$folder/CHANGELOG.md" \
             "$folder/ter0music/bin/ter0music" \
+            "$folder/ter0music/lib/runtime/bin/ter0music" \
             "$folder/ter0music/lib/app/ter0music.cfg"; do
             if ! grep -Fxq "$required" <<< "$listing"; then
               echo "::error::Archive $archive is missing required entry $required."

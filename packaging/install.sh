@@ -40,7 +40,7 @@ finish() {
 }
 trap finish EXIT
 cp -a "$src" "$stage/app"
-if [ ! -x "$stage/app/bin/ter0music" ] || [ ! -s "$stage/app/lib/app/ter0music.cfg" ]; then
+if [ ! -x "$stage/app/bin/ter0music" ] || [ ! -s "$stage/app/lib/app/ter0music.cfg" ] || [ ! -x "$stage/app/lib/runtime/bin/ter0music" ]; then
     echo "Incomplete application. Keeping the previous version." >&2
     exit 1
 fi
