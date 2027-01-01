@@ -373,3 +373,9 @@ touch the hook lines above; re-apply them, then build and run the tests.
 
 - Mix cards in `ter0/MixPage.kt` use a dedicated play button.
 - `Brand.NAME`, `Ter0Words.kt` and the launcher display zer0play. Paths, package names and update assets keep their existing names.
+
+### Android 1.2.2
+
+- `app/.../catalog/ArtistCredits.kt`: `resolveTrackArtistCredits` trusts structured OpenSubsonic/tag `artists` metadata (`SourceTrackEntity.artists`, choosing the fullest copy with server copies ahead of device copies) whenever non-empty—including single-artist credits containing `&` (e.g. `Red Velvet - IRENE & SEULGI`)—so multi-artist `&` collaborations stay individually linked while single `&` artists are never split. When structured credits are absent, `resolveArtistCreditNames` checks for an exact local `artist` match before falling back to `splitArtistCreditNames`, which no longer splits on `&` and no longer fabricates `byName` credits from heuristic splits.
+- `app/.../ui/album/AlbumScreen.kt`: `AlbumViewModel.artistCredits` delegates to `resolveAlbumArtistCredits` so album headers also prefer exact local artist matches and avoid splitting single `&` artists.
+- `app/src/test/.../catalog/ArtistCreditsTest.kt`: unit tests covering single `&` artists, multi-artist `&` collaborations, mixed collaborations containing `&`, unindexed guests, fallback matching, and multi-copy selection.
