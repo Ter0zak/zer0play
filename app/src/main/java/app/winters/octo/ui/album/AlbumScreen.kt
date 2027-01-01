@@ -61,7 +61,7 @@ import app.winters.octo.catalog.TrackEntity
 import app.winters.octo.catalog.WorkOwners
 import app.winters.octo.catalog.isFind
 import app.winters.octo.catalog.rawQuery
-import app.winters.octo.catalog.splitArtistCreditNames
+import app.winters.octo.catalog.resolveAlbumArtistCredits
 import app.winters.octo.discovery.ONLY_MY_SONGS
 import app.winters.octo.discovery.highlightWalk
 import app.winters.octo.playback.ListSpec
@@ -204,21 +204,7 @@ class AlbumViewModel @AssistedInject constructor(
         .distinctUntilChanged()
         .mapLatest { pair ->
             val (artistId, artistName) = pair ?: return@mapLatest emptyList()
-            val names = splitArtistCreditNames(artistName)
-            val keys = names.map { searchKey(it) }.filter { it.isNotEmpty() }.distinct()
-            val byKey = if (keys.isEmpty()) emptyMap() else dao.artistsWithKeys(keys).associateBy { it.searchKey }
-            val resolved = ArrayList<ArtistCredit>(names.size)
-            val seen = HashSet<String>()
-            for (name in names) {
-                val match = byKey[searchKey(name)]
-                if (match != null && seen.add(match.id)) {
-                    resolved += ArtistCredit(match.id, match.name)
-                }
-            }
-            if (resolved.isEmpty() && artistId.isNotBlank()) {
-                resolved += ArtistCredit(artistId, artistName)
-            }
-            resolved
+            resolveAlbumArtistCredits(dao, artistId, artistName)
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 

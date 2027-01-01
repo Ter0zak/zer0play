@@ -1,3 +1,7 @@
+## 1.2.2
+
+- Fixed Now Playing and track artist credits splitting single artists containing `&` (such as `Red Velvet - IRENE & SEULGI` or `Angus & Julia Stone`) by trusting structured OpenSubsonic/tag `artists` metadata directly while keeping multi-artist `&` collaborations individually linked.
+
 ## 1.2.1
 
 - Open credited artists from your local library and credited tracks before calling the server.
